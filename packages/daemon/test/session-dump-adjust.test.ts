@@ -28,18 +28,21 @@ afterEach(() => {
 const DUMP = "11111111-2222-4333-8444-555555555555-20261213-120000.txt";
 const NOW = new Date(2026, 11, 13, 12, 5, 0).getTime();
 
+const SID = "11111111-2222-4333-8444-555555555555";
+
 /** A directory holding one dump, standing in for a session's TMPDIR; the
- * dump's path and the set of written dumps that holds it. */
-function writtenDump(): { dir: string; dump: string; written: Set<string> } {
+ * dump's path and the written dumps (each to its sid) that hold it. */
+function writtenDump(): { dir: string; dump: string; written: Map<string, string> } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-dump-adjust-"));
   roots.push(dir);
   const dump = path.join(dir, DUMP);
   fs.writeFileSync(dump, "Session: x\n");
-  return { dir, dump, written: new Set([dump]) };
+  return { dir, dump, written: new Map([[dump, SID]]) };
 }
 
 interface Call {
   argv: readonly string[];
+  stdin: string | undefined;
   cwd: string;
   deadline: number;
 }
@@ -51,9 +54,10 @@ function fakeDeps(end: CommandRun, opts: { writes: boolean } = { writes: true })
   const calls: Call[] = [];
   const deps: DumpAdjustDeps = {
     which: (command) => `/bin/${command}`,
-    run: async (argv, cwd, deadline) => {
-      calls.push({ argv, cwd, deadline });
-      const output = /^output: (.*)$/m.exec(argv[2] ?? "")?.[1];
+    run: async (argv, stdin, cwd, deadline) => {
+      calls.push({ argv, stdin, cwd, deadline });
+      // The text reaches the model on stdin (claude) or as -p's argument (agy).
+      const output = /^output: (.*)$/m.exec(stdin ?? argv[2] ?? "")?.[1];
       if (opts.writes && output !== undefined) fs.writeFileSync(output, "adjusted\n");
       return end;
     },
@@ -106,36 +110,43 @@ describe("adjustedDumpFileName", () => {
 describe("runDumpAdjust", () => {
   // 何を保証するか: sonnet は claude -p、hydrogen は agy -p を、dump の
   // ディレクトリを cwd にして 1 回だけ起動する。どちらも effort low で、出力先を
-  // 書ける編集のモードを付け、それ以外の指定は付けない (DR-0081 §4)。
+  // 書ける編集のモードを付け、それ以外の指定は付けない (DR-0081 §4)。claude には
+  // 文面を stdin で渡し、命令の引数に載せない (プロセスの一覧に出さない)。agy の
+  // -p は文面を引数でしか受けないので引数で渡し、stdin は閉じる。
   test.each([
     [
       "sonnet" as const,
-      (text: string) => [
-        "/bin/claude",
-        "-p",
-        text,
-        "--model",
-        "sonnet",
-        "--effort",
-        "low",
-        "--permission-mode",
-        "acceptEdits",
-        "--no-session-persistence",
-      ],
+      (text: string) => ({
+        argv: [
+          "/bin/claude",
+          "-p",
+          "--model",
+          "sonnet",
+          "--effort",
+          "low",
+          "--permission-mode",
+          "acceptEdits",
+          "--no-session-persistence",
+        ],
+        stdin: text,
+      }),
     ],
     [
       "hydrogen" as const,
-      (text: string) => [
-        "/bin/agy",
-        "-p",
-        text,
-        "--model",
-        "gemini-4-hydrogen-low",
-        "--mode",
-        "accept-edits",
-      ],
+      (text: string) => ({
+        argv: [
+          "/bin/agy",
+          "-p",
+          text,
+          "--model",
+          "gemini-4-hydrogen-low",
+          "--mode",
+          "accept-edits",
+        ],
+        stdin: undefined,
+      }),
     ],
-  ])("runs %s once in the dump's directory with the edit mode", async (model, argvOf) => {
+  ])("runs %s once in the dump's directory with the edit mode", async (model, invocationOf) => {
     const { dir, dump, written } = writtenDump();
     const { deps, calls } = fakeDeps(EXIT_0);
     const out = await runDumpAdjust(deps, { dump, written, prompt: "要約して", model });
@@ -146,7 +157,9 @@ describe("runDumpAdjust", () => {
     if (call === undefined) throw new Error("no run");
     expect(call.cwd).toBe(dir);
     expect(call.deadline).toBe(NOW + DUMP_ADJUST_TIMEOUT_MS);
-    expect(call.argv).toEqual(argvOf(dumpAdjustPrompt(dump, output, "要約して")));
+    expect({ argv: call.argv, stdin: call.stdin }).toEqual(
+      invocationOf(dumpAdjustPrompt(dump, output, "要約して")),
+    );
   });
 
   // Exit 0 says only that the command ended; the answer is the file. A run
@@ -260,7 +273,7 @@ describe("session_dump_adjust op", () => {
     const { deps, calls } = fakeDeps(EXIT_0);
     const dump = path.join(root, DUMP);
     fs.writeFileSync(dump, "Session: x\n");
-    const daemon = stubDaemon({ dumpAdjustDeps: deps, writtenDumps: new Set([dump]) }, root);
+    const daemon = stubDaemon({ dumpAdjustDeps: deps, writtenDumps: new Map([[dump, SID]]) }, root);
     return { daemon, calls, root, dump };
   }
 
@@ -277,6 +290,23 @@ describe("session_dump_adjust op", () => {
     expect(fs.readFileSync(reply.path, "utf8")).toBe("adjusted\n");
     expect(reply.bytes).toBe(Buffer.byteLength("adjusted\n"));
     expect(calls[0]?.cwd).toBe(root);
+    // The dump's sid can open the adjusted file in Files (DR-0024 §4.3).
+    expect([...(daemon.sessionStatus.writtenFiles.get(SID) ?? [])]).toEqual([
+      fs.realpathSync(reply.path),
+    ]);
+  });
+
+  test("grants nothing when the adjustment fails", async () => {
+    const { daemon, dump } = daemonWithDump();
+    daemon.dumpAdjustDeps = fakeDeps(EXIT_0, { writes: false }).deps;
+    await requestError(daemon, USER, {
+      op: "session_dump_adjust",
+      request_id: "a4",
+      path: dump,
+      prompt: "要約して",
+      model: "sonnet",
+    });
+    expect(daemon.sessionStatus.writtenFiles.size).toBe(0);
   });
 
   test("runs the model the request names", async () => {

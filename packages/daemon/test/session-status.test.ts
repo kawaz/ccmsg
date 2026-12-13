@@ -3429,7 +3429,9 @@ describe("session_status / attachment 由来の touched file", () => {
       fs.writeFileSync(inside, "x");
       const result = await apply([editedTextFileRow(inside)], root);
       expect(result.touched_files).toEqual([{ path: "inside.md", origin: "attachment" }]);
-      expect(externalReadAllowlist(result.touched_files)).toEqual(new Set());
+      expect(externalReadAllowlist({ writtenFiles: new Map() }, "s", result.touched_files)).toEqual(
+        new Set(),
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

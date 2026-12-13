@@ -93,6 +93,10 @@ export class FakeTranscriptWs {
     path: "/t/dump-adjusted.txt",
     bytes: 5,
   };
+  /** true の間、session_dump_adjust は答えを保留し、答える関数を
+   * `heldAdjusts` に (送られた順に) 積む。 */
+  holdDumpAdjusts = false;
+  readonly heldAdjusts: Array<(reply: ReplyOf<"session_dump_adjust">) => void> = [];
   readonly handle: WsHandle;
 
   constructor(store: Store) {
@@ -145,7 +149,10 @@ export class FakeTranscriptWs {
       },
       sessionDumpAdjust: (path, prompt, model) => {
         this.dumpAdjusts.push({ path, prompt, model });
-        return Promise.resolve(this.dumpAdjustReply);
+        if (!this.holdDumpAdjusts) return Promise.resolve(this.dumpAdjustReply);
+        return new Promise((resolve) => {
+          this.heldAdjusts.push(resolve);
+        });
       },
       agyStepOutputRead: (sid, agyid, step) => {
         this.agyStepOutputReads.push({ sid, agyid, step });

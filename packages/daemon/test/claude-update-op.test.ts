@@ -11,6 +11,7 @@ import {
   CLAUDE_UPDATE_TIMEOUT_MS,
   outputGist,
   productionClaudeUpdateDeps,
+  runCommandUntil,
   versionWord,
   type ClaudeUpdateDeps,
   type CommandRun,
@@ -245,5 +246,18 @@ describe("productionClaudeUpdateDeps", () => {
     });
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(fs.existsSync(marker)).toBe(false);
+  });
+});
+
+describe("runCommandUntil", () => {
+  // 何を保証するか: stdin を渡すとその文面を書いて閉じ (命令は EOF まで読んで
+  // 終われる)、渡さなければ閉じたまま起動する (読む命令はすぐ EOF を受ける)。
+  test("writes the given text to stdin and closes it, else starts with stdin closed", async () => {
+    const env = { PATH: "/usr/bin:/bin" };
+    const far = Date.now() + 30_000;
+    expect(await runCommandUntil(["/bin/cat"], { env, stdin: "入力\n2 行目" }, far)).toEqual(
+      exited(0, "入力\n2 行目"),
+    );
+    expect(await runCommandUntil(["/bin/cat"], { env }, far)).toEqual(exited(0, ""));
   });
 });

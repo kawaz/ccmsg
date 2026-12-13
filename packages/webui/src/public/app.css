@@ -10214,7 +10214,7 @@ a.tl-attachment-file-path {
  * (省略すると渡せない)。 */
 .dump-dialog-path {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-6);
 }
 
@@ -10239,12 +10239,6 @@ a.tl-attachment-file-path {
 
 .dump-dialog-path > code {
   user-select: all;
-}
-
-.dump-dialog-copy {
-  flex: none;
-  padding: var(--space-3) var(--space-8);
-  font-size: var(--font-size-sm);
 }
 
 .dump-dialog-bytes {

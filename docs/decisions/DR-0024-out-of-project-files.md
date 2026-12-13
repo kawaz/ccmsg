@@ -72,8 +72,18 @@ TL が file 系 attachment (`edited_text_file` / `file`) の本文を Read カ�
 - **`touched_files` の形式と `origin`**: `{ path, origin }` の配列とする。`origin` は `read` (Read と §4.1 のサイドカー) / `edit` (Write / Edit / MultiEdit / NotebookEdit) / `attachment` (file 系 attachment) で、**表示専用** (webui がカレントプロジェクトのグループから `read` を除外するために使う)。認可は `origin` を見ない
 - **重複時の優先順位**: 複数の由来が同じパスを指した場合、`edit` > `read` > `attachment` の順で 1 つを採用する (編集したファイルが Read で隠れないようにし、到着順に依存させない)。allowlist を origin ごとのフィールドに分割しないのは、消費側が union を忘れて「TL に出るのに Files で 403」となる事故を防ぐため
 
+## 4.3 Addendum: daemon が書いたファイル (DR-0081)
+
+Timeline の dump のダイアログで daemon が書いたファイル (`session_dump_file` の dump と、`session_dump_adjust` の調整後のファイル) も、その sid の allowlist に加える。書き出し先はセッションのプロセスの `TMPDIR` か、それが分からない時はユーザーの一時ディレクトリで、root の外になりうる。
+
+- **信頼モデル**: daemon 自身が書いて、その sid のクライアントに答えたパスを 1 件、完全一致で許可する (ディレクトリ付与・prefix 付与なし)。同じディレクトリの他のファイルは許可しない。dump は `session_dump_file` を送った sid、調整後のファイルは入力の dump の sid に付く
+- **正規化**: 書いた時に `canonicalizeExternalPath` で 1 度だけ解決して固定する (§3.2 の固定と同じ。後で symlink に差し替えられたら別の realpath になり弾かれる)
+- **置き場と寿命**: `SessionStatusStore.writtenFiles` (sid → 固定したパスの集合) に daemon のプロセスの間だけ持つ。`externalReadAllowlist` が `touched_files` の絶対パスと合わせて 1 つの集合にして返すので、`fs_read_external`・`fs_serve`・`fs_stat_batch` 等の外部ファイルの判定はどれも同じ集合を見る
+- **`touched_files` には載せない**: セッションが触ったファイルではないため、Files ツリーの「触ったファイル」には出さない。開く入口は dump のダイアログのリンク
+
 ## 5. 関連
 
 - kawaz (仕様全文)
 - DR-0008 (`fs_list` / `fs_read` containment) — 認可の基盤
 - DR-0020 (`session_status` fold) — 抽出の相乗り先
+- DR-0081 (Timeline の dump のダイアログ) — §4.3 の daemon が書くファイル

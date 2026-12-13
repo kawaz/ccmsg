@@ -394,14 +394,35 @@ function touchedFilePath(containmentRoot: string | undefined, canonical: string)
   return path.relative(containmentRoot, canonical);
 }
 
-/** The DR-0024 exact read allowlist a session_status snapshot carries: its
- * absolute touched_files entries, whatever their origin. Root-relative entries
- * are left out — fs_read serves them, and a request to fs_read_external is
- * absolute anyway. */
-export function externalReadAllowlist(files: readonly TouchedFile[] | undefined): Set<string> {
-  const allow = new Set<string>();
+/** `sid`'s DR-0024 exact read allowlist: the absolute touched_files entries of
+ * its session_status snapshot, whatever their origin, and the files the daemon
+ * itself wrote for it (`store.writtenFiles`, DR-0024 §4.3). Root-relative
+ * entries are left out — fs_read serves them, and a request to
+ * fs_read_external is absolute anyway. One set, so no consumer can check one
+ * source and forget the other. */
+export function externalReadAllowlist(
+  store: Pick<SessionStatusStore, "writtenFiles">,
+  sid: string,
+  files: readonly TouchedFile[] | undefined,
+): Set<string> {
+  const allow = new Set<string>(store.writtenFiles.get(sid));
   for (const file of files ?? []) if (path.isAbsolute(file.path)) allow.add(file.path);
   return allow;
+}
+
+/** Grant `sid` reads of `absPath`, a file the daemon wrote for that session
+ * (DR-0024 §4.3): the dump session_dump_file wrote and the file its
+ * session_dump_adjust wrote. The path is canonicalized once, now, the way a
+ * touched_files entry is pinned, so a symlink swapped in afterwards leads a
+ * request elsewhere and is refused. */
+export function grantWrittenFile(
+  store: Pick<SessionStatusStore, "writtenFiles">,
+  sid: string,
+  absPath: string,
+): void {
+  const granted = store.writtenFiles.get(sid) ?? new Set<string>();
+  granted.add(canonicalizeExternalPath(absPath));
+  store.writtenFiles.set(sid, granted);
 }
 
 function addPendingToolUse(state: SessionStatusState, call: ToolUse, timestamp: string): void {
@@ -2194,6 +2215,10 @@ export interface SessionStatusStore extends SessionStatusSnapshotSources {
    * (pinnedCanonicalizer). Least recently used first, at most
    * MAX_PINNED_SESSIONS sids. */
   canonicalPins: Map<string, Map<string, string>>;
+  /** By sid, the canonical paths of the files the daemon wrote for that
+   * session (grantWrittenFile, DR-0024 §4.3), for the daemon's lifetime. They
+   * join the sid's external read allowlist (externalReadAllowlist). */
+  writtenFiles: Map<string, Set<string>>;
 }
 
 /** How many sessions' canonical pins the daemon keeps. Each holds one entry
@@ -2212,6 +2237,7 @@ export function createSessionStatusStore(
     subscriptions: new Map(),
     home,
     canonicalPins: new Map(),
+    writtenFiles: new Map(),
     ...sources,
   };
 }

@@ -25,7 +25,7 @@ export type DumpAdjustCommand = "claude" | "agy";
 
 /** How each model the adjustment can run on is run: the command looked for
  * on the daemon's PATH and the error when it is not there. The command line
- * itself is `dumpAdjustArgv`. */
+ * itself is `dumpAdjustInvocation`. */
 const DUMP_ADJUST_COMMANDS = {
   sonnet: { command: "claude", notFound: ErrorCode.claude_not_found },
   hydrogen: { command: "agy", notFound: ErrorCode.agy_not_found },
@@ -39,9 +39,15 @@ export const DUMP_ADJUST_TIMEOUT_MS = 900_000;
 export interface DumpAdjustDeps {
   /** The `command` the daemon's PATH names, or null when it names none. */
   which(command: DumpAdjustCommand): string | null;
-  /** Run `argv` in `cwd` with stdin closed, stopping it once `deadline`
+  /** Run `argv` in `cwd`, writing `stdin` to its stdin and closing it
+   * (closed from the start when undefined), stopping it once `deadline`
    * (epoch ms) passes. */
-  run(argv: readonly string[], cwd: string, deadline: number): Promise<CommandRun>;
+  run(
+    argv: readonly string[],
+    stdin: string | undefined,
+    cwd: string,
+    deadline: number,
+  ): Promise<CommandRun>;
   now(): number;
 }
 
@@ -61,29 +67,43 @@ export function dumpAdjustPrompt(input: string, output: string, prompt: string):
   ].join("\n");
 }
 
-/** The command line for `model`, `cmd` being its command's path. Both are a
- * plain one-shot `-p` run at effort low (a cheap, quick model: the job is
- * rewriting text by an instruction, not reasoning about it). With the dump's
- * directory as the cwd, the edit mode lets the model write its output there
- * without asking (nobody is there to answer): claude's `acceptEdits`, agy's
- * `accept-edits`. agy takes the effort in the model name. */
-export function dumpAdjustArgv(model: DumpAdjustModel, cmd: string, text: string): string[] {
+/** How `model` is run, `cmd` being its command's path: the command line,
+ * and the text written to its stdin (then closed), or undefined for a closed
+ * stdin. Both are a plain one-shot `-p` run at effort low (a cheap, quick
+ * model: the job is rewriting text by an instruction, not reasoning about it).
+ * With the dump's directory as the cwd, the edit mode lets the model write its
+ * output there without asking (nobody is there to answer): claude's
+ * `acceptEdits`, agy's `accept-edits`. claude reads the text from stdin, so
+ * the process list does not carry it, and keeps no session of the run. agy
+ * takes the effort in the model name, and its `-p` takes the text only as its
+ * argument (an empty `-p` with the text on stdin is refused as an empty
+ * prompt). */
+export function dumpAdjustInvocation(
+  model: DumpAdjustModel,
+  cmd: string,
+  text: string,
+): { argv: string[]; stdin: string | undefined } {
   switch (model) {
     case "sonnet":
-      return [
-        cmd,
-        "-p",
-        text,
-        "--model",
-        "sonnet",
-        "--effort",
-        "low",
-        "--permission-mode",
-        "acceptEdits",
-        "--no-session-persistence",
-      ];
+      return {
+        argv: [
+          cmd,
+          "-p",
+          "--model",
+          "sonnet",
+          "--effort",
+          "low",
+          "--permission-mode",
+          "acceptEdits",
+          "--no-session-persistence",
+        ],
+        stdin: text,
+      };
     case "hydrogen":
-      return [cmd, "-p", text, "--model", "gemini-4-hydrogen-low", "--mode", "accept-edits"];
+      return {
+        argv: [cmd, "-p", text, "--model", "gemini-4-hydrogen-low", "--mode", "accept-edits"],
+        stdin: undefined,
+      };
   }
 }
 
@@ -98,12 +118,13 @@ export function adjustedDumpFileName(dumpName: string, at: Date): string {
 }
 
 /** Adjust the dump at `dump` by `prompt` on `model`. Only a dump the daemon
- * wrote (one of `written`, the paths session_dump_file answered) is taken. */
+ * wrote (a key of `written`, the paths session_dump_file answered, each to
+ * the sid it dumped) is taken. */
 export async function runDumpAdjust(
   deps: DumpAdjustDeps,
   req: {
     dump: string;
-    written: ReadonlySet<string>;
+    written: ReadonlyMap<string, string>;
     prompt: string;
     model: DumpAdjustModel;
   },
@@ -131,11 +152,12 @@ export async function runDumpAdjust(
     dir,
     adjustedDumpFileName(path.basename(req.dump), new Date(deps.now())),
   );
-  const run = await deps.run(
-    dumpAdjustArgv(req.model, cmd, dumpAdjustPrompt(req.dump, output, req.prompt)),
-    dir,
-    deps.now() + DUMP_ADJUST_TIMEOUT_MS,
+  const { argv, stdin } = dumpAdjustInvocation(
+    req.model,
+    cmd,
+    dumpAdjustPrompt(req.dump, output, req.prompt),
   );
+  const run = await deps.run(argv, stdin, dir, deps.now() + DUMP_ADJUST_TIMEOUT_MS);
   if (run.kind === "timed_out") {
     return {
       ok: false,

@@ -121,7 +121,8 @@ function killGroup(pid: number): void {
   }
 }
 
-/** Run `argv` with stdin closed, as a child in its own process group (setsid)
+/** Run `argv` with stdin closed (or, with `stdin`, that text written to it
+ * and then closed), as a child in its own process group (setsid)
  * whose output is drained concurrently (a child writing past a pipe's buffer
  * to an unread stream would block forever, as session-kill.ts's runCommand
  * notes). At `deadline` (epoch ms) the whole group is killed: a process the
@@ -129,13 +130,13 @@ function killGroup(pid: number): void {
  * it after the command itself is gone. `cwd` unset runs it in the daemon's. */
 export async function runCommandUntil(
   argv: readonly string[],
-  opts: { env: Readonly<Record<string, string | undefined>>; cwd?: string },
+  opts: { env: Readonly<Record<string, string | undefined>>; cwd?: string; stdin?: string },
   deadline: number,
 ): Promise<CommandRun> {
   const proc = Bun.spawn([...argv], {
     env: { ...opts.env },
     ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
-    stdin: "ignore",
+    stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
     detached: true,

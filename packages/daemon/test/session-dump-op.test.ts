@@ -81,8 +81,44 @@ describe("session_dump_file op", () => {
     expect(written).toContain(`Session: ${SID}`);
     expect(written).toContain("[+0ms user user→self]\nhello");
     expect(reply.bytes).toBe(Buffer.byteLength(written));
-    // The one input session_dump_adjust takes.
-    expect([...daemon.writtenDumps]).toEqual([reply.path]);
+    // The one input session_dump_adjust takes, with the sid it dumped.
+    expect([...daemon.writtenDumps]).toEqual([[reply.path, SID]]);
+  });
+
+  // 何を保証するか: daemon が書いた dump は、セッションの root の外 (ここでは
+  // cwd の無いセッション) にあっても、その sid の fs_read_external で読める
+  // (DR-0024 §4.3)。別の sid と、同じ置き場の daemon が書いていないファイルは
+  // 今までどおり path_forbidden。
+  test("grants the dumped sid, and only it, a read of the written dump", async () => {
+    const { daemon, tmpdir } = daemonWith({ transcript: true });
+    const reply = await requestOk(daemon, USER, {
+      op: "session_dump_file",
+      request_id: "g1",
+      sid: SID,
+    });
+    const read = await requestOk(daemon, USER, {
+      op: "fs_read_external",
+      request_id: "g2",
+      sid: SID,
+      path: reply.path,
+    });
+    expect(read.content).toContain(`Session: ${SID}`);
+
+    const beside = path.join(tmpdir, "beside.txt");
+    fs.writeFileSync(beside, "not written by the daemon\n");
+    const refused = await requestError(daemon, USER, {
+      op: "fs_read_external",
+      request_id: "g3",
+      sid: SID,
+      path: beside,
+    });
+    expect(refused.error.code).toBe(ErrorCode.path_forbidden);
+
+    const otherSid = "99999999-2222-4333-8444-555555555555";
+    expect(daemon.sessionStatus.writtenFiles.get(otherSid)).toBeUndefined();
+    expect([...(daemon.sessionStatus.writtenFiles.get(SID) ?? [])]).toEqual([
+      fs.realpathSync(reply.path),
+    ]);
   });
 
   // The dump is the whole session's contents; a session-role peer asking for
@@ -98,6 +134,7 @@ describe("session_dump_file op", () => {
     expect(reply.error.code).toBe(ErrorCode.bad_request);
     expect(fs.readdirSync(tmpdir)).toEqual([]);
     expect(daemon.writtenDumps.size).toBe(0);
+    expect(daemon.sessionStatus.writtenFiles.size).toBe(0);
   });
 
   // "pick another session" is the fix, so it must not read as a daemon fault.

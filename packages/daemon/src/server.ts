@@ -179,6 +179,7 @@ import {
   refreshProcessEnded,
   refreshSessionStatus,
   refreshWatches,
+  grantWrittenFile,
   turnOf,
   sessionStatusFold,
   sessionStatusUnsubscribeAll,
@@ -753,9 +754,10 @@ export interface Daemon {
    * way session_env reads it; undefined when there is no live process or it
    * has none. Where session_dump_file writes (DR-0081 §3). */
   sessionTmpdir: (sid: string) => Promise<string | undefined>;
-  /** The dumps session_dump_file wrote since this daemon started: the only
-   * inputs session_dump_adjust takes (DR-0081 §3). */
-  writtenDumps: Set<string>;
+  /** The dumps session_dump_file wrote since this daemon started, each to the
+   * sid it dumped: the only inputs session_dump_adjust takes (DR-0081 §3),
+   * and the sid whose external read allowlist the adjusted file joins. */
+  writtenDumps: Map<string, string>;
   /** Each project's autoMode, `<configDir>/project-auto-mode.json`
    * (project-auto-mode.ts, DR-0063). */
   projectAutoMode: ProjectAutoModeStore;
@@ -1072,14 +1074,18 @@ export function createDaemon(host: DaemonHost): Daemon {
       which: (command) => Bun.which(command, { PATH: host.env.PATH ?? "" }),
       // In a launch command's environment, as auto_mode_defaults_read's
       // claude (DR-0063 §7): no session's variables but the config dir.
-      run: (argv, cwd, deadline) => {
+      run: (argv, stdin, cwd, deadline) => {
         const launcher = daemon.config.session_launcher;
         const env = withoutEnvPatterns(
           host.env,
           launcher?.clean_env ?? SESSION_ENV_CLEAN,
           launcher?.keep_env ?? SESSION_ENV_KEEP,
         );
-        return runCommandUntil(argv, { env, cwd }, deadline);
+        return runCommandUntil(
+          argv,
+          { env, cwd, ...(stdin !== undefined ? { stdin } : {}) },
+          deadline,
+        );
       },
       now: () => Date.now(),
     },
@@ -1095,7 +1101,7 @@ export function createDaemon(host: DaemonHost): Daemon {
         return undefined;
       }
     },
-    writtenDumps: new Set(),
+    writtenDumps: new Map(),
     projectAutoMode: new ProjectAutoModeStore(paths.projectAutoMode),
     autoModeDefaults: new AutoModeDefaultsCache({
       which: () => Bun.which("claude", { PATH: host.env.PATH ?? "" }),
@@ -5943,7 +5949,10 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // half-read the handoff).
       const dumpDir = dumpDirOf(await daemon.sessionTmpdir(req.sid), userTempDir());
       const dumpFile = writeSessionDumpFile(dump, { dir: dumpDir }, "text");
-      daemon.writtenDumps.add(dumpFile);
+      daemon.writtenDumps.set(dumpFile, req.sid);
+      // Files can open it wherever it landed, the user's temp directory
+      // outside the session's root included (DR-0024 §4.3).
+      grantWrittenFile(daemon.sessionStatus, req.sid, dumpFile);
       send(conn, { ok: true, path: dumpFile, bytes: fs.statSync(dumpFile).size });
       return;
     }
@@ -5961,8 +5970,15 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         prompt: req.prompt,
         model: req.model,
       });
-      if (!adjusted.ok) sendErr(conn, adjusted.code, adjusted.msg);
-      else send(conn, { ok: true, path: adjusted.path, bytes: adjusted.bytes });
+      if (!adjusted.ok) {
+        sendErr(conn, adjusted.code, adjusted.msg);
+        return;
+      }
+      // The dump's sid can open the adjusted file too (DR-0024 §4.3); the
+      // dump being one the daemon wrote is what runDumpAdjust checked.
+      const dumpSid = daemon.writtenDumps.get(req.path);
+      if (dumpSid !== undefined) grantWrittenFile(daemon.sessionStatus, dumpSid, adjusted.path);
+      send(conn, { ok: true, path: adjusted.path, bytes: adjusted.bytes });
       return;
     }
 

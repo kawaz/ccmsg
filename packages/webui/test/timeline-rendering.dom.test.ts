@@ -26,7 +26,7 @@ import {
   toolUseBlock,
   userContentRow,
 } from "../../protocol/test/transcript-rows.ts";
-import { defined, instanceOf, stubGlobal } from "./helpers.ts";
+import { defined, instanceOf, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
 import { FakeTranscriptWs, Mounted, page, SID, timelineStore, uuidOf } from "./timeline-harness.ts";
 
@@ -491,11 +491,13 @@ describe("Timeline renders each kind of row", () => {
     return { root, ws, dialog };
   }
 
-  /** 結果の各行: 見出し、(前に置く) コピーのボタン、Files のリンク先、パス、大きさ。 */
-  function resultRows(dialog: HTMLElement): Array<Array<string | null | undefined>> {
-    return [...dialog.querySelectorAll(".dump-dialog-path")].map((row) => {
+  /** 結果の各行: 見出し、(前に置く) コピーのボタンの名前、Files のリンク先、
+   * パス、大きさ。`scope` を渡すとその中の行だけ。 */
+  function resultRows(scope: Element): Array<Array<string | null | undefined>> {
+    return [...scope.querySelectorAll(".dump-dialog-path")].map((row) => {
       const children = [...row.children];
-      const copy = row.querySelector(".dump-dialog-copy");
+      // 他のコピーのボタンと同じ部品 (CopyButton): 押しても字を差し替えない。
+      const copy = row.querySelector("button.status-meta-copy");
       const link = row.querySelector(".dump-dialog-open");
       // コピーのボタンはリンクの前。
       expect(
@@ -503,7 +505,7 @@ describe("Timeline renders each kind of row", () => {
       ).toBe(true);
       return [
         row.querySelector(".dump-dialog-path-label")?.textContent,
-        copy?.textContent,
+        copy?.getAttribute("aria-label"),
         link?.getAttribute("href"),
         row.querySelector("code")?.textContent,
         row.querySelector(".dump-dialog-bytes")?.textContent,
@@ -575,7 +577,13 @@ describe("Timeline renders each kind of row", () => {
     expect(ws.dumpFiles).toEqual([{ sid: SID, until: uuidOf("a", 1), no_agent: true }]);
     expect(ws.dumpAdjusts).toEqual([]);
     expect(resultRows(dialog)).toEqual([
-      ["dump", "コピー", `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`, "/t/dump-1.txt", "10 B"],
+      [
+        "dump",
+        "dump のパス をコピー",
+        `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`,
+        "/t/dump-1.txt",
+        "10 B",
+      ],
     ]);
     // 件数は出さない (大きさだけ)。
     expect(dialog.querySelector(".dump-dialog-result")?.textContent).not.toContain("件");
@@ -610,10 +618,16 @@ describe("Timeline renders each kind of row", () => {
       { path: "/t/dump-1.txt", prompt: "要約して", model: "sonnet" },
     ]);
     expect(resultRows(dialog)).toEqual([
-      ["dump", "コピー", `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`, "/t/dump-1.txt", "10 B"],
       [
-        "調整後",
-        "コピー",
+        "dump",
+        "dump のパス をコピー",
+        `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`,
+        "/t/dump-1.txt",
+        "10 B",
+      ],
+      [
+        "調整後 (sonnet)",
+        "調整後 (sonnet) のパス をコピー",
         `/s/${SID}/files?path=%2Ft%2Fdump-adjusted.txt`,
         "/t/dump-adjusted.txt",
         "5 B",
@@ -689,6 +703,150 @@ describe("Timeline renders each kind of row", () => {
     expect(result.querySelector("code")?.textContent).toBe("/t/dump-1.txt");
     expect(result.textContent).toContain("調整に失敗しました");
     expect(result.textContent).toContain("claude -p exited 1: boom");
+  });
+
+  /** 結果の箱 (実行 1 回に 1 つ、新しいものが先頭)。 */
+  function results(dialog: HTMLElement): HTMLElement[] {
+    return [...dialog.querySelectorAll(".dump-dialog-result")].map((r) =>
+      instanceOf(r, HTMLElement, "result"),
+    );
+  }
+
+  // 何を保証するか (DR-0081 §2): 調整の実行中もダイアログを塞がない。欄も
+  // モデルのボタンも実行のボタンも触れ、実行中の結果にはモデルと dump の
+  // パス (Files へのリンク) が出る。
+  test("while an adjustment runs, the fields, the models and 実行 stay usable", async () => {
+    const { ws, dialog } = await openDumpDialog();
+    ws.holdDumpAdjusts = true;
+    await typePrompt(dialog, "要約して");
+    await run(dialog);
+    expect(ws.dumpAdjusts).toHaveLength(1);
+    const [running] = results(dialog);
+    expect(running?.dataset.tone).toBe("running");
+    expect(running?.querySelector(".status-op-result-title")?.textContent).toBe("sonnet で調整中…");
+    expect(resultRows(defined(running, "running"))).toEqual([
+      [
+        "dump",
+        "dump のパス をコピー",
+        `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`,
+        "/t/dump-1.txt",
+        "10 B",
+      ],
+    ]);
+    expect([...dialog.querySelectorAll("fieldset")].map((f) => f.disabled)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(instanceOf(dialog.querySelector("textarea"), HTMLTextAreaElement, "p").readOnly).toBe(
+      false,
+    );
+    expect(modelButtons(dialog).map((b) => b.disabled)).toEqual([false, false]);
+    const submit = instanceOf(dialog.querySelector("button[type=submit]"), HTMLButtonElement, "s");
+    expect([submit.textContent, submit.disabled]).toEqual(["実行", false]);
+    for (const b of dialog.querySelectorAll<HTMLButtonElement>(".modal-dialog-head button")) {
+      expect(b.disabled).toBe(false);
+    }
+  });
+
+  // 何を保証するか: 先の実行を待たずにモデルを変えてもう一度実行でき、結果は
+  // 実行ごとに 1 つずつ新しいものを上に並ぶ。先の実行が後から終わっても、
+  // 後の実行の結果を消さず、自分の箱だけが変わる。
+  test("a second run with another model does not wait for, or erase, the first", async () => {
+    const { ws, dialog } = await openDumpDialog();
+    ws.holdDumpAdjusts = true;
+    await typePrompt(dialog, "要約して");
+    await run(dialog);
+    const hydrogen = defined(modelButtons(dialog)[1], "hydrogen");
+    await act(() => hydrogen.click());
+    await run(dialog);
+    expect(ws.dumpFiles).toHaveLength(2);
+    expect(ws.dumpAdjusts).toEqual([
+      { path: "/t/dump-1.txt", prompt: "要約して", model: "sonnet" },
+      { path: "/t/dump-2.txt", prompt: "要約して", model: "hydrogen" },
+    ]);
+    const titles = () =>
+      results(dialog).map((r) => r.querySelector(".status-op-result-title")?.textContent ?? null);
+    expect(titles()).toEqual(["hydrogen で調整中…", "sonnet で調整中…"]);
+
+    const [answerSonnet, answerHydrogen] = ws.heldAdjusts;
+    await act(async () => {
+      defined(answerSonnet, "sonnet")({ ok: true, path: "/t/dump-1-adjusted.txt", bytes: 7 });
+      await Promise.resolve();
+    });
+    expect(titles()).toEqual(["hydrogen で調整中…", null]);
+    expect(resultRows(defined(results(dialog)[1], "first")).map((r) => r[0])).toEqual([
+      "dump",
+      "調整後 (sonnet)",
+    ]);
+    await act(async () => {
+      defined(
+        answerHydrogen,
+        "hydrogen",
+      )({
+        ok: false,
+        error: { code: "dump_adjust_failed", msg: "agy -p exited 1: quota" },
+      });
+      await Promise.resolve();
+    });
+    expect(titles()).toEqual(["hydrogen での調整に失敗しました", null]);
+    expect(results(dialog).map((r) => r.querySelector("code")?.textContent)).toEqual([
+      "/t/dump-2.txt",
+      "/t/dump-1.txt",
+    ]);
+  });
+
+  // 何を保証するか: 実行中でも Escape (dialog の cancel) で閉じられる。閉じた
+  // 後に調整が終わっても、答えは捨てられ、ダイアログは戻らない。
+  test("Escape closes the dialog mid-run, and a late answer is dropped", async () => {
+    const { root, ws, dialog } = await openDumpDialog();
+    ws.holdDumpAdjusts = true;
+    await typePrompt(dialog, "要約して");
+    await run(dialog);
+    await act(() => {
+      dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    expect(root.querySelector("dialog.dump-dialog")).toBeNull();
+    await act(async () => {
+      defined(ws.heldAdjusts[0], "held")({ ok: true, path: "/t/late.txt", bytes: 1 });
+      await Promise.resolve();
+    });
+    expect(root.querySelector("dialog.dump-dialog")).toBeNull();
+    expect(root.textContent).not.toContain("/t/late.txt");
+  });
+
+  // 何を保証するか: クリップボードへ書くのはコピーのボタンを押した時だけ。
+  // 実行して結果が出ても書かない。押した後もボタンの字 (名前) を差し替えない。
+  test("the clipboard is written only by pressing a copy button", async () => {
+    const writes: string[] = [];
+    restores.push(
+      stubProperty(navigator, "clipboard", {
+        value: {
+          writeText: (text: string) => {
+            writes.push(text);
+            return Promise.resolve();
+          },
+        },
+        configurable: true,
+      }),
+    );
+    const { dialog } = await openDumpDialog();
+    await typePrompt(dialog, "要約して");
+    await run(dialog);
+    expect(writes).toEqual([]);
+    const copy = instanceOf(
+      dialog.querySelector(".dump-dialog-path button.status-meta-copy"),
+      HTMLButtonElement,
+      "copy",
+    );
+    const before = [copy.getAttribute("aria-label"), copy.textContent];
+    await act(async () => {
+      copy.click();
+      await Promise.resolve();
+    });
+    expect(writes).toEqual(["/t/dump-1.txt"]);
+    expect([copy.getAttribute("aria-label"), copy.textContent]).toEqual(before);
+    expect(copy.classList.contains("copied")).toBe(true);
   });
 
   // 何を保証するか: ☰ は吹き出しごとにあって同じ anchor の名前を持つので、
