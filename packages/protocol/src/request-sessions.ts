@@ -675,19 +675,25 @@ export const SessionDumpFileRequestSchema = v.object({
 });
 export type SessionDumpFileRequest = Output<typeof SessionDumpFileRequestSchema>;
 
+/** The models a dump adjustment can run on (DR-0081 §3): `sonnet` through
+ * `claude -p`, `hydrogen` through `agy -p`. */
+export const DumpAdjustModelSchema = v.picklist(["sonnet", "hydrogen"]);
+export type DumpAdjustModel = Output<typeof DumpAdjustModelSchema>;
+
 /**
  * Rewrite a dump `session_dump_file` wrote, by running a model once
  * non-interactively over it with the person's prompt (user role only,
  * DR-0081 §3). `file` is the dump's file name inside the daemon's `dumps/`
  * (the base name of the path `session_dump_file` answered), never a path:
- * the daemon reads and writes nowhere but its own `dumps/`. The answer is the
- * path of the adjusted file, written beside the dump. Slow: it waits for the
- * whole model run.
+ * the daemon reads and writes nowhere but its own `dumps/`. `model` picks
+ * which model runs. The answer is the path of the adjusted file, written
+ * beside the dump. Slow: it waits for the whole model run.
  */
 export const SessionDumpAdjustRequestSchema = v.object({
   op: v.literal("session_dump_adjust"),
   file: v.pipe(v.string(), v.minLength(1)),
   prompt: v.pipe(v.string(), v.minLength(1)),
+  model: DumpAdjustModelSchema,
 });
 export type SessionDumpAdjustRequest = Output<typeof SessionDumpAdjustRequestSchema>;
 

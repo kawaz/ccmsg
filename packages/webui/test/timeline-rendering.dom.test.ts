@@ -491,6 +491,20 @@ describe("Timeline renders each kind of row", () => {
     return { root, ws, dialog };
   }
 
+  function modelButtons(dialog: HTMLElement): HTMLButtonElement[] {
+    return [...dialog.querySelectorAll(".dump-dialog-models button")].map((b) =>
+      instanceOf(b, HTMLButtonElement, "model"),
+    );
+  }
+
+  async function typePrompt(dialog: HTMLElement, text: string): Promise<void> {
+    const textarea = instanceOf(dialog.querySelector("textarea"), HTMLTextAreaElement, "prompt");
+    await act(() => {
+      textarea.value = text;
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
   function choose(dialog: HTMLElement, selector: string): HTMLInputElement {
     return instanceOf(dialog.querySelector(selector), HTMLInputElement, selector);
   }
@@ -508,8 +522,12 @@ describe("Timeline renders each kind of row", () => {
     const { dialog } = await openDumpDialog();
     expect(dialog.querySelector(".modal-dialog-title")?.textContent).toBe("チャットを dump");
     const legends = [...dialog.querySelectorAll("legend")].map((l) => l.textContent);
-    expect(legends).toEqual(["除外", "範囲"]);
-    expect(dialog.querySelectorAll("input[type=checkbox]").length).toBe(2);
+    expect(legends).toEqual(["除外", "範囲", "調整プロンプト"]);
+    // 除外は既定で両方入っている。
+    const checks = [...dialog.querySelectorAll("input[type=checkbox]")].map((c) =>
+      instanceOf(c, HTMLInputElement, "exclude"),
+    );
+    expect(checks.map((c) => c.checked)).toEqual([true, true]);
     // 項目を選んでいるので 3 つとも選べ、既定はすべて。
     const radios = [...dialog.querySelectorAll("input[type=radio]")].map((r) =>
       instanceOf(r, HTMLInputElement, "range"),
@@ -520,6 +538,13 @@ describe("Timeline renders each kind of row", () => {
       ["since", false, false],
     ]);
     expect(dialog.querySelector("textarea")).not.toBeNull();
+    // 調整プロンプトが空の間、モデルの分割ボタンは押せない (既定は sonnet)。
+    expect(
+      modelButtons(dialog).map((b) => [b.textContent, b.getAttribute("aria-checked"), b.disabled]),
+    ).toEqual([
+      ["sonnet", "true", true],
+      ["hydrogen", "false", true],
+    ]);
   });
 
   test("with the 調整プロンプト empty, 実行 writes only the dump and shows its path", async () => {
@@ -527,7 +552,7 @@ describe("Timeline renders each kind of row", () => {
     await act(() => choose(dialog, "input[value=until]").click());
     await act(() => choose(dialog, "input[type=checkbox]").click());
     await run(dialog);
-    expect(ws.dumpFiles).toEqual([{ sid: SID, until: uuidOf("a", 1), no_thinking: true }]);
+    expect(ws.dumpFiles).toEqual([{ sid: SID, until: uuidOf("a", 1), no_agent: true }]);
     expect(ws.dumpAdjusts).toEqual([]);
     const paths = [...dialog.querySelectorAll(".dump-dialog-path code")].map((c) => c.textContent);
     expect(paths).toEqual(["/d/dumps/dump-1.txt"]);
@@ -543,8 +568,10 @@ describe("Timeline renders each kind of row", () => {
       textarea.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await run(dialog);
-    expect(ws.dumpFiles).toEqual([{ sid: SID, since: uuidOf("a", 1) }]);
-    expect(ws.dumpAdjusts).toEqual([{ file: "dump-1.txt", prompt: "要約して" }]);
+    expect(ws.dumpFiles).toEqual([
+      { sid: SID, since: uuidOf("a", 1), no_thinking: true, no_agent: true },
+    ]);
+    expect(ws.dumpAdjusts).toEqual([{ file: "dump-1.txt", prompt: "要約して", model: "sonnet" }]);
     const rows = [...dialog.querySelectorAll(".dump-dialog-path")].map((row) => [
       row.querySelector(".dump-dialog-path-label")?.textContent,
       row.querySelector("code")?.textContent,
@@ -553,6 +580,26 @@ describe("Timeline renders each kind of row", () => {
       ["dump", "/d/dumps/dump-1.txt"],
       ["調整後", "/d/dumps/dump-adjusted.txt"],
     ]);
+  });
+
+  // 何を保証するか: 調整プロンプトを書くとモデルの分割ボタンが押せるようになり、
+  // 選んだモデルで session_dump_adjust を送る。空白だけに戻すと再び押せない。
+  test("the model split button picks the model the adjustment runs on", async () => {
+    const { ws, dialog } = await openDumpDialog();
+    await typePrompt(dialog, "要約して");
+    expect(modelButtons(dialog).map((b) => b.disabled)).toEqual([false, false]);
+    const hydrogen = modelButtons(dialog)[1];
+    if (hydrogen === undefined) throw new Error("no hydrogen");
+    await act(() => hydrogen.click());
+    expect(modelButtons(dialog).map((b) => b.getAttribute("aria-checked"))).toEqual([
+      "false",
+      "true",
+    ]);
+    await typePrompt(dialog, "  ");
+    expect(modelButtons(dialog).map((b) => b.disabled)).toEqual([true, true]);
+    await typePrompt(dialog, "要約して");
+    await run(dialog);
+    expect(ws.dumpAdjusts).toEqual([{ file: "dump-1.txt", prompt: "要約して", model: "hydrogen" }]);
   });
 
   // 何を保証するか: × で閉じると、dialog を close() してから、その要素が

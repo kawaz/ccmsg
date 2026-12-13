@@ -1,6 +1,6 @@
 // 選択中の項目に対する操作 (dump のダイアログ) と fork 地点の区切り線。
 import { useState } from "preact/hooks";
-import { type ForkOrigin } from "@ccmsg/protocol";
+import { type DumpAdjustModel, type ForkOrigin } from "@ccmsg/protocol";
 import { sessionHref } from "../../locator.ts";
 import { useApp } from "../../context.ts";
 import {
@@ -55,6 +55,9 @@ const RANGE_LABELS: Record<DumpRange, string> = {
   since: "ここから",
 };
 
+/** 調整を実行するモデル (DR-0081 §3)。並びが分割ボタンの並び。 */
+const ADJUST_MODELS: readonly DumpAdjustModel[] = ["sonnet", "hydrogen"];
+
 /** パスとそのコピーのボタン。コピーできない環境 (insecure context、権限の
  * 拒否) でも、パスは選択できる字のまま画面に残る。 */
 function CopyablePath({ label, path }: { label: string; path: string }) {
@@ -92,18 +95,19 @@ export function DumpDialog({
   onClose: () => void;
 }) {
   const { ws } = useApp();
-  // 除外は既定でどちらも OFF = 全部入り。dump の第一用途が「記憶の引き継ぎ」
-  // で、削るかどうかは渡す相手次第なので、削る側を明示操作にする。
-  const [noThinking, setNoThinking] = useState(false);
-  const [noAgent, setNoAgent] = useState(false);
+  // 除外は既定でどちらも ON (DR-0081 §2)。残す側を明示操作にする。
+  const [noThinking, setNoThinking] = useState(true);
+  const [noAgent, setNoAgent] = useState(true);
   const [range, setRange] = useState<DumpRange>("all");
   const [prompt, setPrompt] = useState("");
+  // 調整のモデルはこのダイアログの間だけ持ち、保存しない。
+  const [model, setModel] = useState<DumpAdjustModel>("sonnet");
   const [run, setRun] = useState<DumpRun>({ kind: "idle" });
   const ranges = dumpRanges(position);
   const running = run.kind === "dumping" || run.kind === "adjusting";
+  const adjustPrompt = adjustPromptOf(prompt);
 
   async function execute(): Promise<void> {
-    const adjustPrompt = adjustPromptOf(prompt);
     setRun({ kind: "dumping" });
     let dump: WrittenDump;
     try {
@@ -125,7 +129,7 @@ export function DumpDialog({
     }
     setRun({ kind: "adjusting", dump });
     try {
-      const res = await ws.sessionDumpAdjust(dumpFileName(dump.path), adjustPrompt);
+      const res = await ws.sessionDumpAdjust(dumpFileName(dump.path), adjustPrompt, model);
       setRun(
         res.ok
           ? { kind: "done", dump, adjusted: res.path }
@@ -181,22 +185,41 @@ export function DumpDialog({
               </label>
             ))}
           </fieldset>
-          <label class="dump-dialog-prompt">
-            <span>調整プロンプト</span>
+          <fieldset class="dump-dialog-prompt">
+            <legend>調整プロンプト</legend>
             <textarea
-              class="session-input-textarea"
+              aria-label="調整プロンプト"
               placeholder="空なら dump だけを書き出す"
               value={prompt}
               readOnly={running}
               onInput={(e) => setPrompt(e.currentTarget.value)}
             />
-          </label>
+          </fieldset>
+          <div
+            class="dump-dialog-models joined-buttons"
+            role="radiogroup"
+            aria-label="調整のモデル"
+          >
+            {ADJUST_MODELS.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                class={m === model ? "tl-thinking-tab active" : "tl-thinking-tab"}
+                aria-checked={m === model}
+                disabled={running || adjustPrompt === null}
+                onClick={() => setModel(m)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
           <p class="dump-dialog-note">
             {ranges.length === 1
               ? "Timeline で項目を選ぶと、ここまで・ここからを選べます (その項目を含む)。"
               : "ここまで・ここからは、選択中の項目を含みます。"}
             調整プロンプトを書くと、書き出した dump
-            をモデルがその指示で書き直し、同じ置き場の別のファイルに書き出します。
+            を選んだモデルがその指示で書き直し、同じ置き場の別のファイルに書き出します。
           </p>
           <div class="dump-dialog-actions">
             <button type="submit" class="session-input-send" disabled={running}>

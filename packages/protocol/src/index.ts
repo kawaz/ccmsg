@@ -315,6 +315,9 @@ export const ErrorCode = {
   sandbox_not_configured: "sandbox_not_configured",
   // claude_update (DR-0043 §6): `claude` is not on the daemon's PATH.
   claude_not_found: "claude_not_found",
+  // session_dump_adjust with model hydrogen (DR-0081 §3): `agy` is not on the
+  // daemon's PATH.
+  agy_not_found: "agy_not_found",
   // claude_update: `claude update` exited non-zero; the msg carries the exit
   // code and the gist of its stderr.
   claude_update_failed: "claude_update_failed",

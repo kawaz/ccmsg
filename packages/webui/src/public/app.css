@@ -10088,17 +10088,52 @@ a.tl-attachment-file-path {
   cursor: default;
 }
 
+/* 調整プロンプト: 見出しを枠線の上に重ね (枠線が見出しの所で切れる)、見出しに
+ * 1 行を取らせない。枠は fieldset が描き、textarea は枠を持たずに中を埋める。 */
 .dump-dialog-prompt {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  margin: 0;
+  padding: 0 var(--space-2) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--bg);
+}
+
+.dump-dialog-prompt:focus-within {
+  border-color: var(--accent);
+}
+
+.dump-dialog-prompt legend {
+  margin-inline-start: var(--space-4);
+  padding: 0 var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--font-size-sm);
   font-weight: 600;
 }
 
 .dump-dialog-prompt textarea {
-  font-weight: normal;
-  field-sizing: content;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--session-input-min-height);
   max-height: 40dvh;
+  field-sizing: content;
+  resize: vertical;
+  padding: var(--space-3) var(--space-5) var(--space-5);
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+
+/* 調整のモデル (sonnet | hydrogen)。調整プロンプトが空の間は押せない。 */
+.dump-dialog-models {
+  display: flex;
+}
+
+.dump-dialog-models > .tl-thinking-tab:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .dump-dialog-note {

@@ -5,13 +5,19 @@
 // same division of labor as claude-update.ts.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ErrorCode } from "@ccmsg/protocol";
+import { type DumpAdjustModel, ErrorCode } from "@ccmsg/protocol";
 import { type CommandRun, outputGist } from "./claude-update.ts";
 
-/** The model and effort the adjustment runs on: the one place to change
- * them. A cheap, quick model, since the job is rewriting text by an
- * instruction, not reasoning about it. */
-export const DUMP_ADJUST_MODEL = { model: "sonnet", effort: "low" } as const;
+/** The commands a dump adjustment runs. */
+export type DumpAdjustCommand = "claude" | "agy";
+
+/** How each model the adjustment can run on is run: the command looked for
+ * on the daemon's PATH and the error when it is not there. The command line
+ * itself is `dumpAdjustArgv`. */
+const DUMP_ADJUST_COMMANDS = {
+  sonnet: { command: "claude", notFound: ErrorCode.claude_not_found },
+  hydrogen: { command: "agy", notFound: ErrorCode.agy_not_found },
+} as const satisfies Record<DumpAdjustModel, { command: DumpAdjustCommand; notFound: ErrorCode }>;
 
 /** How long one adjustment may run before it is stopped and answered with
  * dump_adjust_timeout. A long dump is read in several Read calls and written
@@ -19,8 +25,8 @@ export const DUMP_ADJUST_MODEL = { model: "sonnet", effort: "low" } as const;
 export const DUMP_ADJUST_TIMEOUT_MS = 900_000;
 
 export interface DumpAdjustDeps {
-  /** The `claude` the daemon's PATH names, or null when it names none. */
-  which(): string | null;
+  /** The `command` the daemon's PATH names, or null when it names none. */
+  which(command: DumpAdjustCommand): string | null;
   /** Run `argv` in `cwd` with stdin closed, stopping it once `deadline`
    * (epoch ms) passes. */
   run(argv: readonly string[], cwd: string, deadline: number): Promise<CommandRun>;
@@ -43,21 +49,29 @@ export function dumpAdjustPrompt(input: string, output: string, prompt: string):
   ].join("\n");
 }
 
-/** The command line: a plain `claude -p`. `acceptEdits` with the dumps/
- * directory as the cwd lets the model write its output there without asking
- * (nobody is there to answer). */
-export function dumpAdjustArgv(claude: string, text: string): string[] {
-  return [
-    claude,
-    "-p",
-    text,
-    "--model",
-    DUMP_ADJUST_MODEL.model,
-    "--effort",
-    DUMP_ADJUST_MODEL.effort,
-    "--permission-mode",
-    "acceptEdits",
-  ];
+/** The command line for `model`, `cmd` being its command's path. Both are a
+ * plain one-shot `-p` run at effort low (a cheap, quick model: the job is
+ * rewriting text by an instruction, not reasoning about it). With the dumps/
+ * directory as the cwd, the edit mode lets the model write its output there
+ * without asking (nobody is there to answer): claude's `acceptEdits`, agy's
+ * `accept-edits`. agy takes the effort in the model name. */
+export function dumpAdjustArgv(model: DumpAdjustModel, cmd: string, text: string): string[] {
+  switch (model) {
+    case "sonnet":
+      return [
+        cmd,
+        "-p",
+        text,
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "--permission-mode",
+        "acceptEdits",
+      ];
+    case "hydrogen":
+      return [cmd, "-p", text, "--model", "gemini-4-hydrogen-low", "--mode", "accept-edits"];
+  }
 }
 
 /** The adjusted file's name: the dump's name with `-adjusted-<local time>`
@@ -76,10 +90,10 @@ function isBareName(file: string): boolean {
   return path.basename(file) === file && !file.startsWith(".");
 }
 
-/** Adjust dump `file` (a name inside `dumpsDir`) by `prompt`. */
+/** Adjust dump `file` (a name inside `dumpsDir`) by `prompt` on `model`. */
 export async function runDumpAdjust(
   deps: DumpAdjustDeps,
-  req: { dumpsDir: string; file: string; prompt: string },
+  req: { dumpsDir: string; file: string; prompt: string; model: DumpAdjustModel },
 ): Promise<DumpAdjustOutcome> {
   if (!isBareName(req.file)) {
     return { ok: false, code: ErrorCode.bad_request, msg: "file must be a dump's file name" };
@@ -92,17 +106,14 @@ export async function runDumpAdjust(
   if (!fs.statSync(input, { throwIfNoEntry: false })?.isFile()) {
     return { ok: false, code: ErrorCode.not_found, msg: `no dump named ${req.file}` };
   }
-  const claude = deps.which();
-  if (claude === null) {
-    return {
-      ok: false,
-      code: ErrorCode.claude_not_found,
-      msg: "claude is not on the daemon's PATH",
-    };
+  const { command, notFound } = DUMP_ADJUST_COMMANDS[req.model];
+  const cmd = deps.which(command);
+  if (cmd === null) {
+    return { ok: false, code: notFound, msg: `${command} is not on the daemon's PATH` };
   }
   const output = path.join(dir, adjustedDumpFileName(req.file, new Date(deps.now())));
   const run = await deps.run(
-    dumpAdjustArgv(claude, dumpAdjustPrompt(input, output, req.prompt)),
+    dumpAdjustArgv(req.model, cmd, dumpAdjustPrompt(input, output, req.prompt)),
     dir,
     deps.now() + DUMP_ADJUST_TIMEOUT_MS,
   );
@@ -118,7 +129,7 @@ export async function runDumpAdjust(
     return {
       ok: false,
       code: ErrorCode.dump_adjust_failed,
-      msg: `claude -p exited ${run.code}${gist !== "" ? `: ${gist}` : ""}`,
+      msg: `${command} -p exited ${run.code}${gist !== "" ? `: ${gist}` : ""}`,
     };
   }
   if (!fs.statSync(output, { throwIfNoEntry: false })?.isFile()) {

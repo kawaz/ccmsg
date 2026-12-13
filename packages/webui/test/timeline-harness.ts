@@ -9,6 +9,7 @@ import type {
   AgentTranscriptRef,
   ForkOrigin,
   ReplyOf,
+  DumpAdjustModel,
   SessionDumpFileRequest,
   SessionPermit,
   BookmarkRow,
@@ -85,7 +86,7 @@ export class FakeTranscriptWs {
   /** session_dump_file の要求 (送られた順)。答えは `/d/dumps/dump-<n>.txt`。 */
   readonly dumpFiles: Array<Omit<SessionDumpFileRequest, "op" | "request_id">> = [];
   /** session_dump_adjust の要求 (送られた順)。 */
-  readonly dumpAdjusts: Array<{ file: string; prompt: string }> = [];
+  readonly dumpAdjusts: Array<{ file: string; prompt: string; model: DumpAdjustModel }> = [];
   /** session_dump_adjust の答え (既定は成功)。 */
   dumpAdjustReply: ReplyOf<"session_dump_adjust"> = {
     ok: true,
@@ -141,8 +142,8 @@ export class FakeTranscriptWs {
         const path = `/d/dumps/dump-${String(this.dumpFiles.length)}.txt`;
         return Promise.resolve({ ok: true, path, entries: 2, bytes: 10 });
       },
-      sessionDumpAdjust: (file, prompt) => {
-        this.dumpAdjusts.push({ file, prompt });
+      sessionDumpAdjust: (file, prompt, model) => {
+        this.dumpAdjusts.push({ file, prompt, model });
         return Promise.resolve(this.dumpAdjustReply);
       },
       agyStepOutputRead: (sid, agyid, step) => {

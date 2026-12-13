@@ -41,12 +41,13 @@ interface Call {
   deadline: number;
 }
 
-/** A host whose `claude` is `/bin/claude` and whose run answers `end`; with
- * `writes`, the run writes the output file the prompt names first. */
+/** A host whose `claude` is `/bin/claude` and `agy` is `/bin/agy`, and whose
+ * run answers `end`; with `writes`, the run writes the output file the prompt
+ * names first. */
 function fakeDeps(end: CommandRun, opts: { writes: boolean } = { writes: true }) {
   const calls: Call[] = [];
   const deps: DumpAdjustDeps = {
-    which: () => "/bin/claude",
+    which: (command) => `/bin/${command}`,
     run: async (argv, cwd, deadline) => {
       calls.push({ argv, cwd, deadline });
       const output = /^output: (.*)$/m.exec(argv[2] ?? "")?.[1];
@@ -83,10 +84,40 @@ describe("adjustedDumpFileName", () => {
 });
 
 describe("runDumpAdjust", () => {
-  test("runs claude -p once in dumps/ on sonnet at effort low, with only the file tools", async () => {
+  // 何を保証するか: sonnet は claude -p、hydrogen は agy -p を、dumps/ を cwd
+  // にして 1 回だけ起動する。どちらも effort low で、出力先を書ける編集の
+  // モードを付け、それ以外の指定は付けない (DR-0081 §3)。
+  test.each([
+    [
+      "sonnet" as const,
+      (text: string) => [
+        "/bin/claude",
+        "-p",
+        text,
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "--permission-mode",
+        "acceptEdits",
+      ],
+    ],
+    [
+      "hydrogen" as const,
+      (text: string) => [
+        "/bin/agy",
+        "-p",
+        text,
+        "--model",
+        "gemini-4-hydrogen-low",
+        "--mode",
+        "accept-edits",
+      ],
+    ],
+  ])("runs %s once in dumps/ with the edit mode", async (model, argvOf) => {
     const dir = dumpsDir();
     const { deps, calls } = fakeDeps(EXIT_0);
-    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: DUMP, prompt: "要約して" });
+    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: DUMP, prompt: "要約して", model });
     const output = path.join(dir, adjustedDumpFileName(DUMP, new Date(NOW)));
     expect(out).toEqual({ ok: true, path: output });
     expect(calls).toHaveLength(1);
@@ -94,17 +125,7 @@ describe("runDumpAdjust", () => {
     if (call === undefined) throw new Error("no run");
     expect(call.cwd).toBe(dir);
     expect(call.deadline).toBe(NOW + DUMP_ADJUST_TIMEOUT_MS);
-    expect(call.argv).toEqual([
-      "/bin/claude",
-      "-p",
-      dumpAdjustPrompt(path.join(dir, DUMP), output, "要約して"),
-      "--model",
-      "sonnet",
-      "--effort",
-      "low",
-      "--permission-mode",
-      "acceptEdits",
-    ]);
+    expect(call.argv).toEqual(argvOf(dumpAdjustPrompt(path.join(dir, DUMP), output, "要約して")));
   });
 
   // Exit 0 says only that claude ended; the answer is the file. A run that
@@ -112,7 +133,12 @@ describe("runDumpAdjust", () => {
   test("is a failure when the run exits 0 without writing the output", async () => {
     const dir = dumpsDir();
     const { deps } = fakeDeps(EXIT_0, { writes: false });
-    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: DUMP, prompt: "要約して" });
+    const out = await runDumpAdjust(deps, {
+      dumpsDir: dir,
+      file: DUMP,
+      prompt: "要約して",
+      model: "sonnet",
+    });
     expect(out).toEqual({
       ok: false,
       code: ErrorCode.dump_adjust_failed,
@@ -123,7 +149,12 @@ describe("runDumpAdjust", () => {
   test("carries the exit code and stderr's gist of a failed run", async () => {
     const dir = dumpsDir();
     const { deps } = fakeDeps({ kind: "exited", code: 1, stdout: "", stderr: "boom\n" });
-    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: DUMP, prompt: "x" });
+    const out = await runDumpAdjust(deps, {
+      dumpsDir: dir,
+      file: DUMP,
+      prompt: "x",
+      model: "sonnet",
+    });
     expect(out).toEqual({
       ok: false,
       code: ErrorCode.dump_adjust_failed,
@@ -134,7 +165,12 @@ describe("runDumpAdjust", () => {
   test("reports a run stopped at its deadline as dump_adjust_timeout", async () => {
     const dir = dumpsDir();
     const { deps } = fakeDeps({ kind: "timed_out" });
-    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: DUMP, prompt: "x" });
+    const out = await runDumpAdjust(deps, {
+      dumpsDir: dir,
+      file: DUMP,
+      prompt: "x",
+      model: "sonnet",
+    });
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.code).toBe(ErrorCode.dump_adjust_timeout);
   });
@@ -146,7 +182,7 @@ describe("runDumpAdjust", () => {
     async (file) => {
       const dir = dumpsDir();
       const { deps, calls } = fakeDeps(EXIT_0);
-      const out = await runDumpAdjust(deps, { dumpsDir: dir, file, prompt: "x" });
+      const out = await runDumpAdjust(deps, { dumpsDir: dir, file, prompt: "x", model: "sonnet" });
       expect(out.ok).toBe(false);
       if (!out.ok) expect(out.code).toBe(ErrorCode.bad_request);
       expect(calls).toHaveLength(0);
@@ -156,7 +192,12 @@ describe("runDumpAdjust", () => {
   test("reports a dump that is not there as not_found", async () => {
     const dir = dumpsDir();
     const { deps, calls } = fakeDeps(EXIT_0);
-    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: "nope.txt", prompt: "x" });
+    const out = await runDumpAdjust(deps, {
+      dumpsDir: dir,
+      file: "nope.txt",
+      prompt: "x",
+      model: "sonnet",
+    });
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.code).toBe(ErrorCode.not_found);
     expect(calls).toHaveLength(0);
@@ -165,9 +206,42 @@ describe("runDumpAdjust", () => {
   test("refuses a prompt of only blanks", async () => {
     const dir = dumpsDir();
     const { deps, calls } = fakeDeps(EXIT_0);
-    const out = await runDumpAdjust(deps, { dumpsDir: dir, file: DUMP, prompt: " \n " });
+    const out = await runDumpAdjust(deps, {
+      dumpsDir: dir,
+      file: DUMP,
+      prompt: " \n ",
+      model: "sonnet",
+    });
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.code).toBe(ErrorCode.bad_request);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("names agy in the msg of a failed hydrogen run", async () => {
+    const dir = dumpsDir();
+    const { deps } = fakeDeps({ kind: "exited", code: 3, stdout: "", stderr: "quota\n" });
+    const out = await runDumpAdjust(deps, {
+      dumpsDir: dir,
+      file: DUMP,
+      prompt: "x",
+      model: "hydrogen",
+    });
+    expect(out).toEqual({
+      ok: false,
+      code: ErrorCode.dump_adjust_failed,
+      msg: "agy -p exited 3: quota",
+    });
+  });
+
+  test("reports a PATH without agy as agy_not_found for hydrogen", async () => {
+    const dir = dumpsDir();
+    const { deps, calls } = fakeDeps(EXIT_0);
+    const out = await runDumpAdjust(
+      { ...deps, which: (command) => (command === "agy" ? null : `/bin/${command}`) },
+      { dumpsDir: dir, file: DUMP, prompt: "x", model: "hydrogen" },
+    );
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.code).toBe(ErrorCode.agy_not_found);
     expect(calls).toHaveLength(0);
   });
 
@@ -176,7 +250,7 @@ describe("runDumpAdjust", () => {
     const { deps, calls } = fakeDeps(EXIT_0);
     const out = await runDumpAdjust(
       { ...deps, which: () => null },
-      { dumpsDir: dir, file: DUMP, prompt: "x" },
+      { dumpsDir: dir, file: DUMP, prompt: "x", model: "sonnet" },
     );
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.code).toBe(ErrorCode.claude_not_found);
@@ -205,12 +279,25 @@ describe("session_dump_adjust op", () => {
       request_id: "a1",
       file: DUMP,
       prompt: "要約して",
+      model: "sonnet",
     });
     expect(reply.path).toBe(
       path.join(daemon.paths.dumps, adjustedDumpFileName(DUMP, new Date(NOW))),
     );
     expect(fs.readFileSync(reply.path, "utf8")).toBe("adjusted\n");
     expect(calls[0]?.cwd).toBe(path.resolve(daemon.paths.dumps));
+  });
+
+  test("runs the model the request names", async () => {
+    const { daemon, calls } = daemonWithDump();
+    await requestOk(daemon, USER, {
+      op: "session_dump_adjust",
+      request_id: "a3",
+      file: DUMP,
+      prompt: "要約して",
+      model: "hydrogen",
+    });
+    expect(calls[0]?.argv[0]).toBe("/bin/agy");
   });
 
   test("refuses a session-role caller without running anything", async () => {
@@ -220,6 +307,7 @@ describe("session_dump_adjust op", () => {
       request_id: "a2",
       file: DUMP,
       prompt: "要約して",
+      model: "sonnet",
     });
     expect(reply.error.code).toBe(ErrorCode.bad_request);
     expect(calls).toHaveLength(0);

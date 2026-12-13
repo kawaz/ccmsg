@@ -32,6 +32,7 @@ import type {
   RequestInput,
   RequestOverride,
   RequestOverridePatch,
+  DumpAdjustModel,
   SessionDumpFileRequest,
   SessionLaunchRequest,
   SessionRestartRequest,
@@ -410,10 +411,14 @@ export interface WsHandle {
   sessionDumpFile(
     params: Omit<SessionDumpFileRequest, "op" | "request_id">,
   ): Promise<ReplyOf<"session_dump_file">>;
-  /** Adjust the dump named `file` in the daemon's dumps/ by running a model
+  /** Adjust the dump named `file` in the daemon's dumps/ by running `model`
    * once over it with `prompt`, and answer where the adjusted file landed
    * (user role only, DR-0081 §3). Waits for the whole model run: minutes. */
-  sessionDumpAdjust(file: string, prompt: string): Promise<ReplyOf<"session_dump_adjust">>;
+  sessionDumpAdjust(
+    file: string,
+    prompt: string,
+    model: DumpAdjustModel,
+  ): Promise<ReplyOf<"session_dump_adjust">>;
   /** Round trip to the daemon, carrying provenance (exe/script/version, U1
    * footer) alongside the existing liveness fields. Called once in onOpen's
    * handshake, not polled — provenance only changes across a daemon restart,
@@ -1512,7 +1517,8 @@ export function createWsClient(
     agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
     agyStepOutputRead: (sid, agyid, step) => send({ op: "agy_step_output_read", sid, agyid, step }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
-    sessionDumpAdjust: (file, prompt) => send({ op: "session_dump_adjust", file, prompt }),
+    sessionDumpAdjust: (file, prompt, model) =>
+      send({ op: "session_dump_adjust", file, prompt, model }),
     ping: () => send({ op: "ping" }),
     translate: (texts) => send({ op: "translate", texts }),
     dirTree: (roots, opts) =>

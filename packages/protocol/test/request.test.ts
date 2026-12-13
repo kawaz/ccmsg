@@ -987,11 +987,31 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     bad: [{ op: "session_dump_file", sid: SID, no_agent: 1 }],
   },
   session_dump_adjust: {
-    ok: { op: "session_dump_adjust", file: "a-20261213-120000.txt", prompt: "要約して" },
+    ok: {
+      op: "session_dump_adjust",
+      file: "a-20261213-120000.txt",
+      prompt: "要約して",
+      model: "sonnet",
+    },
+    also: [
+      {
+        op: "session_dump_adjust",
+        file: "a-20261213-120000.txt",
+        prompt: "要約して",
+        model: "hydrogen",
+      },
+    ],
     bad: [
-      { op: "session_dump_adjust", file: "a-20261213-120000.txt" },
-      { op: "session_dump_adjust", file: "a-20261213-120000.txt", prompt: "" },
-      { op: "session_dump_adjust", file: "", prompt: "要約して" },
+      { op: "session_dump_adjust", file: "a-20261213-120000.txt", model: "sonnet" },
+      { op: "session_dump_adjust", file: "a-20261213-120000.txt", prompt: "", model: "sonnet" },
+      { op: "session_dump_adjust", file: "", prompt: "要約して", model: "sonnet" },
+      { op: "session_dump_adjust", file: "a-20261213-120000.txt", prompt: "要約して" },
+      {
+        op: "session_dump_adjust",
+        file: "a-20261213-120000.txt",
+        prompt: "要約して",
+        model: "opus",
+      },
     ],
   },
   agents: { ok: { op: "agents" }, bad: [] },

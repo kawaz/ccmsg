@@ -741,7 +741,7 @@ export interface Daemon {
   claudeUpdateRunning: boolean;
   /** Where claude_update finds and runs `claude` (claude-update.ts). */
   claudeUpdateDeps: ClaudeUpdateDeps;
-  /** Where session_dump_adjust finds and runs `claude -p`
+  /** Where session_dump_adjust finds and runs `claude -p` / `agy -p`
    * (session-dump-adjust.ts, DR-0081 §3). */
   dumpAdjustDeps: DumpAdjustDeps;
   /** Each project's autoMode, `<configDir>/project-auto-mode.json`
@@ -1045,7 +1045,7 @@ export function createDaemon(host: DaemonHost): Daemon {
     claudeUpdateRunning: false,
     claudeUpdateDeps: productionClaudeUpdateDeps(host.env),
     dumpAdjustDeps: {
-      which: () => Bun.which("claude", { PATH: host.env.PATH ?? "" }),
+      which: (command) => Bun.which(command, { PATH: host.env.PATH ?? "" }),
       // In a launch command's environment, as auto_mode_defaults_read's
       // claude (DR-0063 §7): no session's variables but the config dir.
       run: (argv, cwd, deadline) => {
@@ -5902,6 +5902,7 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         dumpsDir: daemon.paths.dumps,
         file: req.file,
         prompt: req.prompt,
+        model: req.model,
       });
       if (!adjusted.ok) sendErr(conn, adjusted.code, adjusted.msg);
       else send(conn, { ok: true, path: adjusted.path });
