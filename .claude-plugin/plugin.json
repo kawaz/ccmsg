@@ -1,7 +1,7 @@
 {
   "name": "ccmsg-v1",
   "description": "Central-daemon messenger for Claude Code sessions (rewrite of cmux-msg)",
-  "version": "0.541.0",
+  "version": "0.542.0",
   "author": {
     "name": "kawaz"
   },
