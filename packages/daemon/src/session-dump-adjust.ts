@@ -1,12 +1,24 @@
-// session_dump_adjust (DR-0081 §3): rewrite a dump the daemon wrote by running
-// a model once, non-interactively, with the person's prompt. The model reads
-// the dump and writes the adjusted file itself, both in the daemon's dumps/.
-// Pure logic split out of server.ts with the external effects injectable, the
-// same division of labor as claude-update.ts.
+// The dump dialog's two ops (DR-0081): where session_dump_file writes a dump,
+// and session_dump_adjust, which rewrites a dump the daemon wrote by running a
+// model once, non-interactively, with the person's prompt. The model reads the
+// dump and writes the adjusted file itself, beside the dump. Pure logic split
+// out of server.ts with the external effects injectable, the same division of
+// labor as claude-update.ts.
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { type DumpAdjustModel, ErrorCode } from "@ccmsg/protocol";
 import { type CommandRun, outputGist } from "./claude-update.ts";
+
+/** Where session_dump_file writes a session's dump: the session process's
+ * `$TMPDIR` (`sessionTmpdir`, when it is an absolute path), else the user's
+ * temp directory. */
+export function dumpDirOf(sessionTmpdir: string | undefined, userTemp: string | undefined): string {
+  if (sessionTmpdir !== undefined && path.isAbsolute(sessionTmpdir)) {
+    return path.resolve(sessionTmpdir);
+  }
+  return userTemp ?? os.tmpdir();
+}
 
 /** The commands a dump adjustment runs. */
 export type DumpAdjustCommand = "claude" | "agy";
@@ -34,10 +46,10 @@ export interface DumpAdjustDeps {
 }
 
 export type DumpAdjustOutcome =
-  | { ok: true; path: string }
+  | { ok: true; path: string; bytes: number }
   | { ok: false; code: ErrorCode; msg: string };
 
-/** What the model is told: kawaz's wording (DR-0081 §3), the two absolute
+/** What the model is told: kawaz's wording (DR-0081 §4), the two absolute
  * paths, then the person's prompt as written. */
 export function dumpAdjustPrompt(input: string, output: string, prompt: string): string {
   return [
@@ -51,7 +63,7 @@ export function dumpAdjustPrompt(input: string, output: string, prompt: string):
 
 /** The command line for `model`, `cmd` being its command's path. Both are a
  * plain one-shot `-p` run at effort low (a cheap, quick model: the job is
- * rewriting text by an instruction, not reasoning about it). With the dumps/
+ * rewriting text by an instruction, not reasoning about it). With the dump's
  * directory as the cwd, the edit mode lets the model write its output there
  * without asking (nobody is there to answer): claude's `acceptEdits`, agy's
  * `accept-edits`. agy takes the effort in the model name. */
@@ -84,36 +96,42 @@ export function adjustedDumpFileName(dumpName: string, at: Date): string {
   return `${dumpName.slice(0, dumpName.length - ext.length)}-adjusted-${stamp}${ext}`;
 }
 
-/** Whether `file` names a file directly inside dumps/: a bare name (no
- * directory part, not a dot name). */
-function isBareName(file: string): boolean {
-  return path.basename(file) === file && !file.startsWith(".");
-}
-
-/** Adjust dump `file` (a name inside `dumpsDir`) by `prompt` on `model`. */
+/** Adjust the dump at `dump` by `prompt` on `model`. Only a dump the daemon
+ * wrote (one of `written`, the paths session_dump_file answered) is taken. */
 export async function runDumpAdjust(
   deps: DumpAdjustDeps,
-  req: { dumpsDir: string; file: string; prompt: string; model: DumpAdjustModel },
+  req: {
+    dump: string;
+    written: ReadonlySet<string>;
+    prompt: string;
+    model: DumpAdjustModel;
+  },
 ): Promise<DumpAdjustOutcome> {
-  if (!isBareName(req.file)) {
-    return { ok: false, code: ErrorCode.bad_request, msg: "file must be a dump's file name" };
-  }
   if (req.prompt.trim() === "") {
     return { ok: false, code: ErrorCode.bad_request, msg: "prompt is empty" };
   }
-  const dir = path.resolve(req.dumpsDir);
-  const input = path.join(dir, req.file);
-  if (!fs.statSync(input, { throwIfNoEntry: false })?.isFile()) {
-    return { ok: false, code: ErrorCode.not_found, msg: `no dump named ${req.file}` };
+  if (!req.written.has(req.dump)) {
+    return {
+      ok: false,
+      code: ErrorCode.not_found,
+      msg: `not a dump this daemon wrote: ${req.dump}`,
+    };
+  }
+  if (!fs.statSync(req.dump, { throwIfNoEntry: false })?.isFile()) {
+    return { ok: false, code: ErrorCode.not_found, msg: `the dump is gone: ${req.dump}` };
   }
   const { command, notFound } = DUMP_ADJUST_COMMANDS[req.model];
   const cmd = deps.which(command);
   if (cmd === null) {
     return { ok: false, code: notFound, msg: `${command} is not on the daemon's PATH` };
   }
-  const output = path.join(dir, adjustedDumpFileName(req.file, new Date(deps.now())));
+  const dir = path.dirname(req.dump);
+  const output = path.join(
+    dir,
+    adjustedDumpFileName(path.basename(req.dump), new Date(deps.now())),
+  );
   const run = await deps.run(
-    dumpAdjustArgv(req.model, cmd, dumpAdjustPrompt(input, output, req.prompt)),
+    dumpAdjustArgv(req.model, cmd, dumpAdjustPrompt(req.dump, output, req.prompt)),
     dir,
     deps.now() + DUMP_ADJUST_TIMEOUT_MS,
   );
@@ -132,7 +150,8 @@ export async function runDumpAdjust(
       msg: `${command} -p exited ${run.code}${gist !== "" ? `: ${gist}` : ""}`,
     };
   }
-  if (!fs.statSync(output, { throwIfNoEntry: false })?.isFile()) {
+  const written = fs.statSync(output, { throwIfNoEntry: false });
+  if (!written?.isFile()) {
     const gist = outputGist(run.stdout);
     return {
       ok: false,
@@ -140,5 +159,5 @@ export async function runDumpAdjust(
       msg: `the model did not write the output${gist !== "" ? `: ${gist}` : ""}`,
     };
   }
-  return { ok: true, path: output };
+  return { ok: true, path: output, bytes: written.size };
 }

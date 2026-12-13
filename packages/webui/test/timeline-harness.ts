@@ -83,14 +83,15 @@ export class FakeTranscriptWs {
   /** bookmark_set の要求 (送られた順)。daemon と同じく、答える前に新しい
    * ev:"bookmarks" を store に入れる。 */
   readonly bookmarkSets: Array<{ sid: string; uuid: string; on: boolean }> = [];
-  /** session_dump_file の要求 (送られた順)。答えは `/d/dumps/dump-<n>.txt`。 */
+  /** session_dump_file の要求 (送られた順)。答えは `/t/dump-<n>.txt`。 */
   readonly dumpFiles: Array<Omit<SessionDumpFileRequest, "op" | "request_id">> = [];
   /** session_dump_adjust の要求 (送られた順)。 */
-  readonly dumpAdjusts: Array<{ file: string; prompt: string; model: DumpAdjustModel }> = [];
+  readonly dumpAdjusts: Array<{ path: string; prompt: string; model: DumpAdjustModel }> = [];
   /** session_dump_adjust の答え (既定は成功)。 */
   dumpAdjustReply: ReplyOf<"session_dump_adjust"> = {
     ok: true,
-    path: "/d/dumps/dump-adjusted.txt",
+    path: "/t/dump-adjusted.txt",
+    bytes: 5,
   };
   readonly handle: WsHandle;
 
@@ -139,11 +140,11 @@ export class FakeTranscriptWs {
       },
       sessionDumpFile: (params) => {
         this.dumpFiles.push(params);
-        const path = `/d/dumps/dump-${String(this.dumpFiles.length)}.txt`;
-        return Promise.resolve({ ok: true, path, entries: 2, bytes: 10 });
+        const path = `/t/dump-${String(this.dumpFiles.length)}.txt`;
+        return Promise.resolve({ ok: true, path, bytes: 10 });
       },
-      sessionDumpAdjust: (file, prompt, model) => {
-        this.dumpAdjusts.push({ file, prompt, model });
+      sessionDumpAdjust: (path, prompt, model) => {
+        this.dumpAdjusts.push({ path, prompt, model });
         return Promise.resolve(this.dumpAdjustReply);
       },
       agyStepOutputRead: (sid, agyid, step) => {

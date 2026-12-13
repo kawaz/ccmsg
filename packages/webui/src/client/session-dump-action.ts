@@ -51,9 +51,3 @@ export function sessionDumpRequest(
 export function adjustPromptOf(text: string): string | null {
   return text.trim() === "" ? null : text;
 }
-
-/** The dump's file name in the daemon's dumps/, from the absolute path
- * session_dump_file answered: what session_dump_adjust names it by. */
-export function dumpFileName(dumpPath: string): string {
-  return dumpPath.slice(dumpPath.lastIndexOf("/") + 1);
-}

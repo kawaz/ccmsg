@@ -1,11 +1,11 @@
 // 選択中の項目に対する操作 (dump のダイアログ) と fork 地点の区切り線。
 import { useState } from "preact/hooks";
 import { type DumpAdjustModel, type ForkOrigin } from "@ccmsg/protocol";
-import { sessionHref } from "../../locator.ts";
+import { fileHref, sessionHref } from "../../locator.ts";
 import { useApp } from "../../context.ts";
+import { formatBytes } from "../../utils.ts";
 import {
   adjustPromptOf,
-  dumpFileName,
   dumpRanges,
   sessionDumpRequest,
   type DumpRange,
@@ -30,11 +30,11 @@ export function ForkDivider({ origin }: { origin: ForkOrigin }) {
   );
 }
 
-/** 書き出した dump。path は daemon ホスト上の絶対パスで、次にすることは
- * 「別のセッションに渡す」なので表示したまま残す。 */
-interface WrittenDump {
+/** 書き出したファイル (dump と調整後)。path は daemon ホスト上の絶対パスで、
+ * 次にすることは「別のセッションに渡す」なので表示したまま残す。 */
+interface WrittenFile {
   path: string;
-  entries: number;
+  bytes: number;
 }
 
 /** 実行の進み具合 (DR-0081 §2)。dump を書いてから、調整プロンプトがあれば
@@ -43,9 +43,9 @@ type DumpRun =
   | { kind: "idle" }
   | { kind: "dumping" }
   | { kind: "dump_failed"; msg: string }
-  | { kind: "adjusting"; dump: WrittenDump }
-  | { kind: "done"; dump: WrittenDump; adjusted: string | null }
-  | { kind: "adjust_failed"; dump: WrittenDump; msg: string };
+  | { kind: "adjusting"; dump: WrittenFile }
+  | { kind: "done"; dump: WrittenFile; adjusted: WrittenFile | null }
+  | { kind: "adjust_failed"; dump: WrittenFile; msg: string };
 
 const RANGES: readonly DumpRange[] = ["all", "until", "since"];
 
@@ -55,29 +55,48 @@ const RANGE_LABELS: Record<DumpRange, string> = {
   since: "ここから",
 };
 
-/** 調整を実行するモデル (DR-0081 §3)。並びが分割ボタンの並び。 */
+/** 調整を実行するモデル (DR-0081 §4)。並びが分割ボタンの並び。 */
 const ADJUST_MODELS: readonly DumpAdjustModel[] = ["sonnet", "hydrogen"];
 
-/** パスとそのコピーのボタン。コピーできない環境 (insecure context、権限の
- * 拒否) でも、パスは選択できる字のまま画面に残る。 */
-function CopyablePath({ label, path }: { label: string; path: string }) {
+/** 書き出したファイルの 1 行: パスのコピーのボタン、Files タブでそのファイルを
+ * 開くリンク、大きさ。`onOpen` が無い間 (実行中) はリンクにせず字だけを出す。
+ * コピーできない環境 (insecure context、権限の拒否) でも、パスは選択できる字の
+ * まま画面に残る。 */
+function WrittenFileRow({
+  label,
+  file,
+  sid,
+  onOpen,
+}: {
+  label: string;
+  file: WrittenFile;
+  sid: string;
+  onOpen: (() => void) | undefined;
+}) {
   const [copied, setCopied] = useState(false);
   return (
     <div class="dump-dialog-path">
       <span class="dump-dialog-path-label">{label}</span>
-      <code>{path}</code>
       <button
         type="button"
         class="status-action-open dump-dialog-copy"
         onClick={() => {
           void navigator.clipboard
-            ?.writeText(path)
+            ?.writeText(file.path)
             .then(() => setCopied(true))
             .catch(() => setCopied(false));
         }}
       >
         {copied ? "コピー済み" : "コピー"}
       </button>
+      {onOpen === undefined ? (
+        <code>{file.path}</code>
+      ) : (
+        <a class="dump-dialog-open" href={fileHref(sid, file.path)} onClick={onOpen}>
+          <code>{file.path}</code>
+        </a>
+      )}
+      <span class="dump-dialog-bytes">{formatBytes(file.bytes)}</span>
     </div>
   );
 }
@@ -109,7 +128,7 @@ export function DumpDialog({
 
   async function execute(): Promise<void> {
     setRun({ kind: "dumping" });
-    let dump: WrittenDump;
+    let dump: WrittenFile;
     try {
       const res = await ws.sessionDumpFile(
         sessionDumpRequest({ sid, position, range, noThinking, noAgent }),
@@ -118,7 +137,7 @@ export function DumpDialog({
         setRun({ kind: "dump_failed", msg: res.error.msg });
         return;
       }
-      dump = { path: res.path, entries: res.entries };
+      dump = { path: res.path, bytes: res.bytes };
     } catch (e: unknown) {
       setRun({ kind: "dump_failed", msg: String(e) });
       return;
@@ -129,10 +148,10 @@ export function DumpDialog({
     }
     setRun({ kind: "adjusting", dump });
     try {
-      const res = await ws.sessionDumpAdjust(dumpFileName(dump.path), adjustPrompt, model);
+      const res = await ws.sessionDumpAdjust(dump.path, adjustPrompt, model);
       setRun(
         res.ok
-          ? { kind: "done", dump, adjusted: res.path }
+          ? { kind: "done", dump, adjusted: { path: res.path, bytes: res.bytes } }
           : { kind: "adjust_failed", dump, msg: res.error.msg },
       );
     } catch (e: unknown) {
@@ -231,13 +250,15 @@ export function DumpDialog({
             </button>
           </div>
         </form>
-        <DumpRunResult run={run} />
+        <DumpRunResult run={run} sid={sid} onOpen={onClose} />
       </div>
     </ModalDialog>
   );
 }
 
-function DumpRunResult({ run }: { run: DumpRun }) {
+/** 実行の結果。ファイルのリンクは Files タブへ移るので、押したらダイアログを
+ * 閉じる (`onOpen`)。調整中はダイアログを閉じられないのでリンクにしない。 */
+function DumpRunResult({ run, sid, onOpen }: { run: DumpRun; sid: string; onOpen: () => void }) {
   switch (run.kind) {
     case "idle":
     case "dumping":
@@ -252,22 +273,23 @@ function DumpRunResult({ run }: { run: DumpRun }) {
     case "adjusting":
       return (
         <div class="status-op-result dump-dialog-result" data-tone="running">
-          <CopyablePath label="dump" path={run.dump.path} />
+          <WrittenFileRow label="dump" file={run.dump} sid={sid} onOpen={undefined} />
           <p>調整中… モデルの実行には数分かかることがあります。</p>
         </div>
       );
     case "done":
       return (
         <div class="status-op-result dump-dialog-result">
-          <CopyablePath label="dump" path={run.dump.path} />
-          {run.adjusted === null ? null : <CopyablePath label="調整後" path={run.adjusted} />}
-          <p>{`${run.dump.entries} 件を書き出しました。`}</p>
+          <WrittenFileRow label="dump" file={run.dump} sid={sid} onOpen={onOpen} />
+          {run.adjusted === null ? null : (
+            <WrittenFileRow label="調整後" file={run.adjusted} sid={sid} onOpen={onOpen} />
+          )}
         </div>
       );
     case "adjust_failed":
       return (
         <div class="status-op-result dump-dialog-result" data-tone="error">
-          <CopyablePath label="dump" path={run.dump.path} />
+          <WrittenFileRow label="dump" file={run.dump} sid={sid} onOpen={onOpen} />
           <p class="status-op-result-title">調整に失敗しました</p>
           <p>{run.msg}</p>
         </div>

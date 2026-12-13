@@ -411,11 +411,12 @@ export interface WsHandle {
   sessionDumpFile(
     params: Omit<SessionDumpFileRequest, "op" | "request_id">,
   ): Promise<ReplyOf<"session_dump_file">>;
-  /** Adjust the dump named `file` in the daemon's dumps/ by running `model`
-   * once over it with `prompt`, and answer where the adjusted file landed
-   * (user role only, DR-0081 §3). Waits for the whole model run: minutes. */
+  /** Adjust the dump at `path` (what sessionDumpFile answered) by running
+   * `model` once over it with `prompt`, and answer where the adjusted file
+   * landed (user role only, DR-0081 §4). Waits for the whole model run:
+   * minutes. */
   sessionDumpAdjust(
-    file: string,
+    path: string,
     prompt: string,
     model: DumpAdjustModel,
   ): Promise<ReplyOf<"session_dump_adjust">>;
@@ -1517,8 +1518,8 @@ export function createWsClient(
     agyResponseRead: (agyid, seq) => send({ op: "agy_response_read", agyid, seq }),
     agyStepOutputRead: (sid, agyid, step) => send({ op: "agy_step_output_read", sid, agyid, step }),
     sessionDumpFile: (params) => send({ op: "session_dump_file", ...params }),
-    sessionDumpAdjust: (file, prompt, model) =>
-      send({ op: "session_dump_adjust", file, prompt, model }),
+    sessionDumpAdjust: (path, prompt, model) =>
+      send({ op: "session_dump_adjust", path, prompt, model }),
     ping: () => send({ op: "ping" }),
     translate: (texts) => send({ op: "translate", texts }),
     dirTree: (roots, opts) =>

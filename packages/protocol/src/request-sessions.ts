@@ -645,13 +645,14 @@ export const ForkOriginRequestSchema = v.object({
 export type ForkOriginRequest = Output<typeof ForkOriginRequestSchema>;
 
 /**
- * Write a session's dump to a file under the daemon's `dumps/` directory and
+ * Write a session's dump to a file in that session process's `$TMPDIR` (a
+ * temp directory of the daemon's when the session has none to read) and
  * answer with its absolute path (user role only). The dump itself is what
  * `ccmsg dump` produces; what this op adds is a durable artifact whose path a
  * successor session can be handed, instead of a payload that would have to
  * travel through the browser and back out again. The sid resolves through the
  * same historical resolver transcript_read uses, and the client never supplies
- * a path — the destination is the daemon's own data directory. The file is
+ * a path — the daemon picks the destination. The file is
  * always written as text (`formatTextDump`'s form), not jsonl: a successor
  * session is meant to read it directly rather than parse it as structured
  * data.
@@ -675,7 +676,7 @@ export const SessionDumpFileRequestSchema = v.object({
 });
 export type SessionDumpFileRequest = Output<typeof SessionDumpFileRequestSchema>;
 
-/** The models a dump adjustment can run on (DR-0081 §3): `sonnet` through
+/** The models a dump adjustment can run on (DR-0081 §4): `sonnet` through
  * `claude -p`, `hydrogen` through `agy -p`. */
 export const DumpAdjustModelSchema = v.picklist(["sonnet", "hydrogen"]);
 export type DumpAdjustModel = Output<typeof DumpAdjustModelSchema>;
@@ -683,15 +684,14 @@ export type DumpAdjustModel = Output<typeof DumpAdjustModelSchema>;
 /**
  * Rewrite a dump `session_dump_file` wrote, by running a model once
  * non-interactively over it with the person's prompt (user role only,
- * DR-0081 §3). `file` is the dump's file name inside the daemon's `dumps/`
- * (the base name of the path `session_dump_file` answered), never a path:
- * the daemon reads and writes nowhere but its own `dumps/`. `model` picks
- * which model runs. The answer is the path of the adjusted file, written
- * beside the dump. Slow: it waits for the whole model run.
+ * DR-0081 §4). `path` is the path `session_dump_file` answered: the daemon
+ * takes only a dump it wrote itself as the input. `model` picks which model
+ * runs. The answer is the path of the adjusted file, written beside the dump.
+ * Slow: it waits for the whole model run.
  */
 export const SessionDumpAdjustRequestSchema = v.object({
   op: v.literal("session_dump_adjust"),
-  file: v.pipe(v.string(), v.minLength(1)),
+  path: v.pipe(v.string(), v.minLength(1)),
   prompt: v.pipe(v.string(), v.minLength(1)),
   model: DumpAdjustModelSchema,
 });

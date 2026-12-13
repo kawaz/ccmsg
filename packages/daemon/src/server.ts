@@ -374,7 +374,8 @@ import {
   runCommandUntil,
   type ClaudeUpdateDeps,
 } from "./claude-update.ts";
-import { runDumpAdjust, type DumpAdjustDeps } from "./session-dump-adjust.ts";
+import { dumpDirOf, runDumpAdjust, type DumpAdjustDeps } from "./session-dump-adjust.ts";
+import { userTempDir } from "./user-temp-dir.ts";
 import {
   type HttpApp,
   type HttpFallback,
@@ -742,8 +743,15 @@ export interface Daemon {
   /** Where claude_update finds and runs `claude` (claude-update.ts). */
   claudeUpdateDeps: ClaudeUpdateDeps;
   /** Where session_dump_adjust finds and runs `claude -p` / `agy -p`
-   * (session-dump-adjust.ts, DR-0081 §3). */
+   * (session-dump-adjust.ts, DR-0081 §4). */
   dumpAdjustDeps: DumpAdjustDeps;
+  /** The `$TMPDIR` in the environment of session `sid`'s process, read the
+   * way session_env reads it; undefined when there is no live process or it
+   * has none. Where session_dump_file writes (DR-0081 §3). */
+  sessionTmpdir: (sid: string) => Promise<string | undefined>;
+  /** The dumps session_dump_file wrote since this daemon started: the only
+   * inputs session_dump_adjust takes (DR-0081 §3). */
+  writtenDumps: Set<string>;
   /** Each project's autoMode, `<configDir>/project-auto-mode.json`
    * (project-auto-mode.ts, DR-0063). */
   projectAutoMode: ProjectAutoModeStore;
@@ -1059,6 +1067,19 @@ export function createDaemon(host: DaemonHost): Daemon {
       },
       now: () => Date.now(),
     },
+    sessionTmpdir: async (sid) => {
+      try {
+        const read = await sessionEnv(
+          sid,
+          productionEnvDeps({ ...productionKillDeps, configDirs: () => scopeDirsOf(daemon, sid) }),
+        );
+        return read.found ? read.env.TMPDIR : undefined;
+      } catch {
+        // ps failing to read the process: no TMPDIR to go by.
+        return undefined;
+      }
+    },
+    writtenDumps: new Set(),
     projectAutoMode: new ProjectAutoModeStore(paths.projectAutoMode),
     autoModeDefaults: new AutoModeDefaultsCache({
       which: () => Bun.which("claude", { PATH: host.env.PATH ?? "" }),
@@ -5868,8 +5889,9 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         return;
       }
       // Dumping reads the whole transcript plus every agent transcript beside
-      // it, so this is slow. The destination is the daemon's own dumps/ —
-      // nothing here is client-named.
+      // it, so this is slow. The destination is the session process's TMPDIR,
+      // else the user's temp directory (DR-0081 §3) — nothing here is
+      // client-named.
       const dump = await dumpSession(req.sid, {
         transcriptFile: dumpTarget.file,
         ...(req.since !== undefined ? { since: req.since } : {}),
@@ -5881,13 +5903,10 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // read directly by whatever session inherits it, not parsed as
       // structured data (jsonl invites over-clever reads that burn context or
       // half-read the handoff).
-      const dumpFile = writeSessionDumpFile(dump, { dir: daemon.paths.dumps }, "text");
-      send(conn, {
-        ok: true,
-        path: dumpFile,
-        entries: dump.entries.length,
-        bytes: fs.statSync(dumpFile).size,
-      });
+      const dumpDir = dumpDirOf(await daemon.sessionTmpdir(req.sid), userTempDir());
+      const dumpFile = writeSessionDumpFile(dump, { dir: dumpDir }, "text");
+      daemon.writtenDumps.add(dumpFile);
+      send(conn, { ok: true, path: dumpFile, bytes: fs.statSync(dumpFile).size });
       return;
     }
 
@@ -5899,13 +5918,13 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // Waits for a whole model run (minutes); the concurrent dispatch keeps
       // it from holding up other ops (DR-0029).
       const adjusted = await runDumpAdjust(daemon.dumpAdjustDeps, {
-        dumpsDir: daemon.paths.dumps,
-        file: req.file,
+        dump: req.path,
+        written: daemon.writtenDumps,
         prompt: req.prompt,
         model: req.model,
       });
       if (!adjusted.ok) sendErr(conn, adjusted.code, adjusted.msg);
-      else send(conn, { ok: true, path: adjusted.path });
+      else send(conn, { ok: true, path: adjusted.path, bytes: adjusted.bytes });
       return;
     }
 

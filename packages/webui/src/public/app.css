@@ -10147,8 +10147,9 @@ a.tl-attachment-file-path {
   justify-content: flex-end;
 }
 
-/* 書き出したパスは別のセッションに渡すためのものなので、折り返して全体を
- * 見せる (省略すると渡せない)。コピーのボタンは右端。 */
+/* 書き出したファイルの 1 行: 見出し、パスのコピー、Files で開くリンク、大きさ。
+ * パスは別のセッションに渡すためのものなので、折り返して全体を見せる
+ * (省略すると渡せない)。 */
 .dump-dialog-path {
   display: flex;
   align-items: baseline;
@@ -10162,12 +10163,19 @@ a.tl-attachment-file-path {
   font-size: var(--font-size-sm);
 }
 
-.dump-dialog-path code {
+.dump-dialog-path > code,
+.dump-dialog-open {
   flex: 1;
   min-width: 0;
+}
+
+.dump-dialog-path code {
   font-family: ui-monospace, monospace;
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
+}
+
+.dump-dialog-path > code {
   user-select: all;
 }
 
@@ -10175,6 +10183,13 @@ a.tl-attachment-file-path {
   flex: none;
   padding: var(--space-3) var(--space-8);
   font-size: var(--font-size-sm);
+}
+
+.dump-dialog-bytes {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .tl-auto-open {

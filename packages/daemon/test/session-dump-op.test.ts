@@ -1,7 +1,8 @@
 // session_dump_file op contract: the role guard, the reply carrying the
 // written path, and the sid-not-found classification the
-// webui branches on. The op writes a real file into a real dumps/ directory —
-// stubbing the write would leave the one thing the op exists for untested.
+// webui branches on. The op writes a real file into a real directory standing
+// in for the session's TMPDIR — stubbing the write would leave the one thing
+// the op exists for untested.
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -25,7 +26,7 @@ afterEach(() => {
  * inject: the historical route reads `$HOME/.claude*`, which bun's
  * `os.homedir()` resolves from the passwd database rather than the
  * environment, so it cannot be pointed at a fixture in-process. */
-function daemonWith(opts: { transcript: boolean }): { daemon: Daemon; dataDir: string } {
+function daemonWith(opts: { transcript: boolean }): { daemon: Daemon; tmpdir: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ccmsg-dump-op-"));
   roots.push(root);
   const sessions: Daemon["sessions"] = new Map();
@@ -45,10 +46,11 @@ function daemonWith(opts: { transcript: boolean }): { daemon: Daemon; dataDir: s
       connectedAt: new Date().toISOString(),
     });
   }
-  const daemon = stubDaemon({ sessions }, root);
-  const dataDir = daemon.paths.dataDir;
-  fs.mkdirSync(dataDir, { recursive: true });
-  return { daemon, dataDir };
+  // The session process's TMPDIR, as the daemon reads it from the process.
+  const tmpdir = path.join(root, "session-tmp");
+  fs.mkdirSync(tmpdir);
+  const daemon = stubDaemon({ sessions, sessionTmpdir: async () => tmpdir }, root);
+  return { daemon, tmpdir };
 }
 
 const USER: Conn["identity"] = { role: "user" };
@@ -60,7 +62,7 @@ const SESSION: Conn["identity"] = {
 
 describe("session_dump_file op", () => {
   test("answers with the absolute path of the written text dump", async () => {
-    const { daemon, dataDir } = daemonWith({ transcript: true });
+    const { daemon, tmpdir } = daemonWith({ transcript: true });
     const reply = await requestOk(daemon, USER, {
       op: "session_dump_file",
       request_id: "q1",
@@ -68,9 +70,9 @@ describe("session_dump_file op", () => {
     });
     expect(reply.ok).toBe(true);
     // The path is what the caller hands to another session, so it must be
-    // absolute, under the daemon's own dumps/, and actually readable.
+    // absolute, in the session's TMPDIR, and actually readable.
     expect(path.isAbsolute(reply.path)).toBe(true);
-    expect(path.dirname(reply.path)).toBe(path.join(dataDir, "dumps"));
+    expect(path.dirname(reply.path)).toBe(tmpdir);
     expect(path.basename(reply.path).startsWith(`${SID}-`)).toBe(true);
     // Text, not jsonl: a successor session reads this file directly instead
     // of parsing it as structured data.
@@ -79,13 +81,14 @@ describe("session_dump_file op", () => {
     expect(written).toContain(`Session: ${SID}`);
     expect(written).toContain("[+0ms user user→self]\nhello");
     expect(reply.bytes).toBe(Buffer.byteLength(written));
-    expect(reply.entries).toBe(2);
+    // The one input session_dump_adjust takes.
+    expect([...daemon.writtenDumps]).toEqual([reply.path]);
   });
 
   // The dump is the whole session's contents; a session-role peer asking for
   // another session's would be reading past its own boundary.
   test("refuses a session-role caller before doing any work", async () => {
-    const { daemon, dataDir } = daemonWith({ transcript: true });
+    const { daemon, tmpdir } = daemonWith({ transcript: true });
     const reply = await requestError(daemon, SESSION, {
       op: "session_dump_file",
       request_id: "q2",
@@ -93,7 +96,8 @@ describe("session_dump_file op", () => {
     });
     expect(reply.ok).toBe(false);
     expect(reply.error.code).toBe(ErrorCode.bad_request);
-    expect(fs.existsSync(path.join(dataDir, "dumps"))).toBe(false);
+    expect(fs.readdirSync(tmpdir)).toEqual([]);
+    expect(daemon.writtenDumps.size).toBe(0);
   });
 
   // "pick another session" is the fix, so it must not read as a daemon fault.
@@ -120,7 +124,6 @@ describe("session_dump_file op", () => {
       since: RECORD_2,
     });
     expect(reply.ok).toBe(true);
-    expect(reply.entries).toBe(1);
     const written = fs.readFileSync(reply.path, "utf8");
     expect(written).toContain("second");
     expect(written).not.toContain("hello");
@@ -136,7 +139,6 @@ describe("session_dump_file op", () => {
       sid: SID,
       until: RECORD_1,
     });
-    expect(reply.entries).toBe(1);
     const written = fs.readFileSync(reply.path, "utf8");
     expect(written).toContain("hello");
     expect(written).not.toContain("second");

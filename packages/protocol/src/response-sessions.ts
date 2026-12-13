@@ -593,22 +593,22 @@ export const ForkOriginResponseSchema = v.object({
 });
 export type ForkOriginResponse = Output<typeof ForkOriginResponseSchema>;
 
-/** Where a `session_dump_file` dump landed. `entries` and `bytes` let a client
- * say how much was written without reading the file back. */
+/** Where a `session_dump_file` dump landed. `bytes` lets a client say how
+ * much was written without reading the file back. */
 export const SessionDumpFileResponseSchema = v.object({
   ok: v.literal(true),
   /** Absolute path of the written dump file (text), on the daemon host. */
   path: v.string(),
-  entries: v.number(),
   bytes: v.number(),
 });
 export type SessionDumpFileResponse = Output<typeof SessionDumpFileResponseSchema>;
 
-/** Where a `session_dump_adjust` run wrote the adjusted dump. */
+/** Where a `session_dump_adjust` run wrote the adjusted dump, and its size. */
 export const SessionDumpAdjustResponseSchema = v.object({
   ok: v.literal(true),
   /** Absolute path of the adjusted file, on the daemon host, beside the dump. */
   path: v.string(),
+  bytes: v.number(),
 });
 export type SessionDumpAdjustResponse = Output<typeof SessionDumpAdjustResponseSchema>;
 

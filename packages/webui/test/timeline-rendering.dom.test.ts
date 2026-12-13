@@ -491,6 +491,26 @@ describe("Timeline renders each kind of row", () => {
     return { root, ws, dialog };
   }
 
+  /** 結果の各行: 見出し、(前に置く) コピーのボタン、Files のリンク先、パス、大きさ。 */
+  function resultRows(dialog: HTMLElement): Array<Array<string | null | undefined>> {
+    return [...dialog.querySelectorAll(".dump-dialog-path")].map((row) => {
+      const children = [...row.children];
+      const copy = row.querySelector(".dump-dialog-copy");
+      const link = row.querySelector(".dump-dialog-open");
+      // コピーのボタンはリンクの前。
+      expect(
+        copy !== null && link !== null && children.indexOf(copy) < children.indexOf(link),
+      ).toBe(true);
+      return [
+        row.querySelector(".dump-dialog-path-label")?.textContent,
+        copy?.textContent,
+        link?.getAttribute("href"),
+        row.querySelector("code")?.textContent,
+        row.querySelector(".dump-dialog-bytes")?.textContent,
+      ];
+    });
+  }
+
   function modelButtons(dialog: HTMLElement): HTMLButtonElement[] {
     return [...dialog.querySelectorAll(".dump-dialog-models button")].map((b) =>
       instanceOf(b, HTMLButtonElement, "model"),
@@ -554,9 +574,24 @@ describe("Timeline renders each kind of row", () => {
     await run(dialog);
     expect(ws.dumpFiles).toEqual([{ sid: SID, until: uuidOf("a", 1), no_agent: true }]);
     expect(ws.dumpAdjusts).toEqual([]);
-    const paths = [...dialog.querySelectorAll(".dump-dialog-path code")].map((c) => c.textContent);
-    expect(paths).toEqual(["/d/dumps/dump-1.txt"]);
-    expect(dialog.querySelector(".dump-dialog-copy")?.textContent).toBe("コピー");
+    expect(resultRows(dialog)).toEqual([
+      ["dump", "コピー", `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`, "/t/dump-1.txt", "10 B"],
+    ]);
+    // 件数は出さない (大きさだけ)。
+    expect(dialog.querySelector(".dump-dialog-result")?.textContent).not.toContain("件");
+  });
+
+  // 何を保証するか: 結果のファイルのリンクは Files タブへ移るので、押すと
+  // ダイアログを閉じる。
+  test("following a written file's link closes the dump dialog", async () => {
+    const { root, dialog } = await openDumpDialog();
+    await run(dialog);
+    const link = instanceOf(dialog.querySelector(".dump-dialog-open"), HTMLAnchorElement, "link");
+    await act(() => {
+      link.addEventListener("click", (e) => e.preventDefault());
+      link.click();
+    });
+    expect(root.querySelector("dialog.dump-dialog")).toBeNull();
   });
 
   test("with a 調整プロンプト, 実行 adjusts the written dump and shows both paths", async () => {
@@ -571,14 +606,18 @@ describe("Timeline renders each kind of row", () => {
     expect(ws.dumpFiles).toEqual([
       { sid: SID, since: uuidOf("a", 1), no_thinking: true, no_agent: true },
     ]);
-    expect(ws.dumpAdjusts).toEqual([{ file: "dump-1.txt", prompt: "要約して", model: "sonnet" }]);
-    const rows = [...dialog.querySelectorAll(".dump-dialog-path")].map((row) => [
-      row.querySelector(".dump-dialog-path-label")?.textContent,
-      row.querySelector("code")?.textContent,
+    expect(ws.dumpAdjusts).toEqual([
+      { path: "/t/dump-1.txt", prompt: "要約して", model: "sonnet" },
     ]);
-    expect(rows).toEqual([
-      ["dump", "/d/dumps/dump-1.txt"],
-      ["調整後", "/d/dumps/dump-adjusted.txt"],
+    expect(resultRows(dialog)).toEqual([
+      ["dump", "コピー", `/s/${SID}/files?path=%2Ft%2Fdump-1.txt`, "/t/dump-1.txt", "10 B"],
+      [
+        "調整後",
+        "コピー",
+        `/s/${SID}/files?path=%2Ft%2Fdump-adjusted.txt`,
+        "/t/dump-adjusted.txt",
+        "5 B",
+      ],
     ]);
   });
 
@@ -599,7 +638,9 @@ describe("Timeline renders each kind of row", () => {
     expect(modelButtons(dialog).map((b) => b.disabled)).toEqual([true, true]);
     await typePrompt(dialog, "要約して");
     await run(dialog);
-    expect(ws.dumpAdjusts).toEqual([{ file: "dump-1.txt", prompt: "要約して", model: "hydrogen" }]);
+    expect(ws.dumpAdjusts).toEqual([
+      { path: "/t/dump-1.txt", prompt: "要約して", model: "hydrogen" },
+    ]);
   });
 
   // 何を保証するか: × で閉じると、dialog を close() してから、その要素が
@@ -645,7 +686,7 @@ describe("Timeline renders each kind of row", () => {
     await run(dialog);
     const result = instanceOf(dialog.querySelector(".dump-dialog-result"), HTMLElement, "result");
     expect(result.dataset.tone).toBe("error");
-    expect(result.querySelector("code")?.textContent).toBe("/d/dumps/dump-1.txt");
+    expect(result.querySelector("code")?.textContent).toBe("/t/dump-1.txt");
     expect(result.textContent).toContain("調整に失敗しました");
     expect(result.textContent).toContain("claude -p exited 1: boom");
   });

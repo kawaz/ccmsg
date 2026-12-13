@@ -1,6 +1,6 @@
 # DR-0081: Timeline の dump は「チャットを dump」のダイアログで行い、調整プロンプトがあればモデルで書き直す
 
-- Status: Accepted (2026-12-13、kawaz 指示) — ✅ 実装済み (protocol: `request-sessions.ts` の `SessionDumpAdjustRequestSchema`、`response-sessions.ts` の `SessionDumpAdjustResponseSchema`、`DumpAdjustModelSchema`、`ErrorCode.dump_adjust_failed` / `dump_adjust_timeout` / `agy_not_found`。daemon: `session-dump-adjust.ts`、`server.ts` の `session_dump_adjust` と `Daemon.dumpAdjustDeps`、`claude-update.ts` の `runCommandUntil`。webui: `timeline/actions.tsx` の `DumpDialog`、`timeline/bubbles.tsx` の `BubbleActionsMenu`、`session-dump-action.ts`、`ModalDialog.tsx` の閉じる transition の待ち、app.css の `.dump-dialog*`)
+- Status: Accepted (2026-12-13、kawaz 指示) — ✅ 実装済み (protocol: `request-sessions.ts` の `SessionDumpAdjustRequestSchema`、`response-sessions.ts` の `SessionDumpAdjustResponseSchema`、`DumpAdjustModelSchema`、`SessionDumpFileResponseSchema`、`ErrorCode.dump_adjust_failed` / `dump_adjust_timeout` / `agy_not_found`。daemon: `session-dump-adjust.ts` (`dumpDirOf`・`runDumpAdjust`)、`server.ts` の `session_dump_file` / `session_dump_adjust` と `Daemon.dumpAdjustDeps` / `Daemon.sessionTmpdir` / `Daemon.writtenDumps`、`session-env.ts` の `sessionEnv`、`user-temp-dir.ts`、`claude-update.ts` の `runCommandUntil`。webui: `timeline/actions.tsx` の `DumpDialog`、`timeline/bubbles.tsx` の `BubbleActionsMenu`、`session-dump-action.ts`、`ModalDialog.tsx` の閉じる transition の待ち、app.css の `.dump-dialog*`)
 - Date: 2026-12-13
 
 ## Context
@@ -34,7 +34,15 @@ kawaz の指示 (2026-12-13):
 
 除外は既定で両方入れる (kawaz)。
 
-dump の本体 (transcript と agent の transcript から、todos / agents と会話をテキストにする) は `ccmsg dump` と同じ `dumpSession` で、op `session_dump_file` が daemon の `dumps/` に書き出す。
+置き場と結果の出し方 (kawaz):
+
+> セッションプロセスの TMPDIR 内のほうがアクセス楽なんだが。無ければ適当な一時ディレクトリでもいいけどさ。
+>
+> あとは Files でそのまま開くリンクになってて確認できて、横(前)にはパスのコピーボタンを置いときゃ良いだろが
+>
+> あと件数とか意味わからんゴミ情報いらねーよ。(略) 単に bytes 表示するだけでよいだろ。
+
+dump の本体 (transcript と agent の transcript から、todos / agents と会話をテキストにする) は `ccmsg dump` と同じ `dumpSession` で、op `session_dump_file` がファイルに書き出す。
 
 ## 目的
 
@@ -43,7 +51,7 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 増やしたくないもの:
 
 - ☰ のメニューに並ぶ操作の部品 (メニューは操作の入口だけにする)
-- daemon が読み書きする場所 (daemon の `dumps/` だけ。クライアントはパスを渡さない)
+- daemon が読み書きする場所 (書き出し先は daemon が決め、クライアントは名指さない。書き直しの入力は daemon が書いた dump だけ)
 - 書き直しのモデルの実行が、セッションの環境を引き継ぐこと
 
 ## Decision
@@ -65,18 +73,25 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 | 調整のモデル | textarea の下の分割ボタン (`joined-buttons`): `sonnet` / `hydrogen`。調整プロンプトが空白だけの間は押せない。選んだモデルはダイアログを開いている間だけ持ち、保存しない | `sonnet` |
 
 - 選択中の項目が無い時は「すべて」だけを選べ、「ここまで」「ここから」は選べない
-- 実行を押すと、まず `session_dump_file` で dump を書き出す。調整プロンプトが空白だけなら、ここで終わり dump のパスを出す
-- 調整プロンプトがあれば、dump を書き出した後に、選んだモデルで `session_dump_adjust` (§3) を送り、終わったら dump のパスと調整後のパスの両方を出す。調整プロンプトは書いたとおりに送る (空かどうかだけを空白を除いて判定する)
-- パスはそれぞれ「コピー」のボタンでクリップボードに写せる。パスは折り返して全体を出す
+- 実行を押すと、まず `session_dump_file` (§3) で dump を書き出す。調整プロンプトが空白だけなら、ここで終わり dump を出す
+- 調整プロンプトがあれば、dump を書き出した後に、選んだモデルで `session_dump_adjust` (§4) を送り、終わったら dump と調整後の両方を出す。調整プロンプトは書いたとおりに送る (空かどうかだけを空白を除いて判定する)
+- 書き出したファイル (dump と調整後) は 1 つ 1 行で、見出し (`dump` / `調整後`)、パスの「コピー」のボタン、パスの字の Files タブでそのファイルを開くリンク (`fileHref(sid, <絶対パス>)`)、大きさ (`bytes` を `formatBytes` で) をこの順に並べる。パスは折り返して全体を出す。件数は出さない
+- リンクを押すと Files タブへ移り、ダイアログを閉じる。調整中は dump の行をリンクにせずパスの字だけを出す (調整中はダイアログを閉じられないため)
 - 実行中はボタンを「dump 出力中…」「調整中…」にし、欄と実行のボタンを触れなくする。実行中はダイアログを閉じられない
 - dump に失敗したら理由を出す。調整に失敗したら、dump のパスを出したまま理由を出す
 - 出現と消滅は 150ms のフェードと小さな縦の移動。`prefers-reduced-motion: reduce` では動かさない。閉じる時 (Escape・×・戻る) は `ModalDialog` が `close()` してから、その要素の閉じる transition の終わりを待って外す。transition の無いダイアログはすぐ外す
 
-### 3. 書き直し (`session_dump_adjust`)
+### 3. 書き出し (`session_dump_file`)
 
-- user role だけの op。`file` は `dumps/` の中の dump のファイル名 (`session_dump_file` が答えたパスの最後の部分)、`prompt` は調整プロンプト、`model` は `sonnet` か `hydrogen` (`DumpAdjustModelSchema`)。`file` がディレクトリを含む・`.` で始まる時は `bad_request`、`dumps/` に無い時は `not_found`、`prompt` が空白だけなら `bad_request`
-- 出力先は同じ `dumps/` の `<dump の名前>-adjusted-<YYYYMMDD-HHmmss>.<拡張子>` (時刻は書き直しを始めた時のローカル時刻)
-- daemon は `model` で決まる命令を daemon の PATH から探し、`dumps/` を cwd にして 1 回実行する。命令は `session-dump-adjust.ts` の `dumpAdjustArgv` の 1 か所で決める
+- user role だけの op。書き出し先のディレクトリは、そのセッションのプロセスの環境の `TMPDIR` (絶対パスの時)。daemon は `session_env` と同じ読み方 (`sessionEnv`: 生きているセッションのプロセスを確かめ、macOS では `ps eww`、Linux では `/proc/<pid>/environ` で環境を読む) でその `TMPDIR` を読む。プロセスが無い・`TMPDIR` が無い・読めない時は、ユーザーの一時ディレクトリ (macOS の `DARWIN_USER_TEMP_DIR`、無ければ OS の一時ディレクトリ) に書く
+- ファイル名は `<sid>-<YYYYMMDD-HHmmss>.txt`。答えは `path` (絶対パス) と `bytes` (ファイルの大きさ)
+- daemon は書いた dump のパスを覚える (`Daemon.writtenDumps`、daemon のプロセスの間だけ)。これが §4 の入力として受ける唯一のもの
+
+### 4. 書き直し (`session_dump_adjust`)
+
+- user role だけの op。`path` は `session_dump_file` が答えたパス、`prompt` は調整プロンプト、`model` は `sonnet` か `hydrogen` (`DumpAdjustModelSchema`)。`prompt` が空白だけなら `bad_request`、`path` が daemon の書いた dump でない時と、その dump がもう無い時は `not_found`
+- 出力先は dump と同じディレクトリの `<dump の名前>-adjusted-<YYYYMMDD-HHmmss>.<拡張子>` (時刻は書き直しを始めた時のローカル時刻)
+- daemon は `model` で決まる命令を daemon の PATH から探し、dump のディレクトリを cwd にして 1 回実行する。命令は `session-dump-adjust.ts` の `dumpAdjustArgv` の 1 か所で決める
 
   | `model` | 探す命令 (無い時) | 実行する命令 |
   |---|---|---|
@@ -96,8 +111,8 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
   ```
 
 - 環境は起動コマンドと同じく、session_launcher の `clean_env` / `keep_env` (無ければ既定) で、セッションの変数を除き config dir だけを残す ([DR-0063](./DR-0063-project-auto-mode.md) §7 の `claude auto-mode defaults` と同じ)。stdin は閉じ、自分のプロセスグループで動かす
-- どちらも普通の `-p` として実行する。編集のモード (claude の `acceptEdits`、agy の `accept-edits`) と cwd の `dumps/` で、出力先への書き込みを確認なしで通す
-- 終了コード 0 で出力先のファイルがあれば、そのパスを答える。終了コードが 0 でない時と、0 でも出力先が無い時は `dump_adjust_failed` (命令の名前、終了コード、出力の末尾を msg に載せる)。`DUMP_ADJUST_TIMEOUT_MS` (15 分) を過ぎたらプロセスグループごと止めて `dump_adjust_timeout`
+- どちらも普通の `-p` として実行する。編集のモード (claude の `acceptEdits`、agy の `accept-edits`) と cwd の dump のディレクトリで、出力先への書き込みを確認なしで通す
+- 終了コード 0 で出力先のファイルがあれば、そのパスと大きさ (`bytes`) を答える。終了コードが 0 でない時と、0 でも出力先が無い時は `dump_adjust_failed` (命令の名前、終了コード、出力の末尾を msg に載せる)。`DUMP_ADJUST_TIMEOUT_MS` (15 分) を過ぎたらプロセスグループごと止めて `dump_adjust_timeout`
 - 遅い op だが、他の op と同じく 1 つの相関応答で返す ([DR-0029](./DR-0029-async-io-principle.md))
 
 ## Alternatives Considered
@@ -105,14 +120,17 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 | 案 | 採らない理由 |
 |---|---|
 | `session_dump_file` に調整プロンプトを足し、1 つの op で dump と書き直しを済ませる | 書き直しが終わるまで dump のパスを出せず、書き直しに失敗した時に dump のパスを出す形が応答の形に混ざる |
-| クライアントが dump の絶対パスを `session_dump_adjust` に渡す | daemon が読み書きする場所をクライアントが名指せる形になる。名前だけを受け、`dumps/` の中に限る |
+| `session_dump_adjust` がクライアントの渡すパスを、ディレクトリやファイル名の形だけで受ける | セッションの `TMPDIR` にはセッション自身が書いたファイルもあり、形では daemon の書いた dump と区別できない。daemon が書いたパスを覚え、それだけを受ける |
+| daemon の data dir の `dumps/` に書く | 渡す相手のセッションから遠く、Files タブで開けない。セッションの `TMPDIR` に書く |
 | daemon が dump を読んで本文を `claude -p` の stdin に流し、stdout を出力先に書く | kawaz の指示の文面 (input と output のパスを渡して書き出させる) と違う |
 
 ## Consequences
 
 - 書き直しの実行は普通の `claude -p` / `agy -p` で、人の設定 (claude の plugins・hooks・CLAUDE.md、agy の設定) がそのまま効く
 - 書き直しの実行中 (数分かかりうる) はダイアログを閉じられない
-- `dumps/` に書き直したファイルが増える。daemon は消さない
+- セッションの `TMPDIR` (またはユーザーの一時ディレクトリ) に dump と書き直したファイルが増える。daemon は消さない
+- daemon を再起動すると、それまでに書いた dump は書き直しの入力に使えない (dump からやり直す)
+- Files タブのリンクで開けるのは、ファイルがそのセッションの Files の root (`repo_root` か cwd) の中にある時 (`TMPDIR` がプロジェクトの `tmp.local/<sid>/` を指す形)。root の外 (一時ディレクトリへ書いた時など) は Files の外部ファイルの許可 ([DR-0024](./DR-0024-out-of-project-files.md)) に入っていないため開けない
 - dump の範囲の基準は、☰ を開いた項目 (選択位置) に限られる。選択位置の無い入口から開くと「すべて」だけになる
 
 ## 関連

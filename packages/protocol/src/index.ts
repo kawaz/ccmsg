@@ -315,7 +315,7 @@ export const ErrorCode = {
   sandbox_not_configured: "sandbox_not_configured",
   // claude_update (DR-0043 §6): `claude` is not on the daemon's PATH.
   claude_not_found: "claude_not_found",
-  // session_dump_adjust with model hydrogen (DR-0081 §3): `agy` is not on the
+  // session_dump_adjust with model hydrogen (DR-0081 §4): `agy` is not on the
   // daemon's PATH.
   agy_not_found: "agy_not_found",
   // claude_update: `claude update` exited non-zero; the msg carries the exit
@@ -369,7 +369,7 @@ export const ErrorCode = {
   // does not read. The msg says which. Nothing is kept; the next read runs it
   // again.
   auto_mode_defaults_unavailable: "auto_mode_defaults_unavailable",
-  // session_dump_adjust (DR-0081 §3): the model run ended without the
+  // session_dump_adjust (DR-0081 §4): the model run ended without the
   // adjusted file — it exited non-zero, or exited 0 without writing it. The
   // msg carries the exit code and the gist of what it printed.
   dump_adjust_failed: "dump_adjust_failed",

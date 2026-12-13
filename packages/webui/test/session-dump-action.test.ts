@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   adjustPromptOf,
-  dumpFileName,
   dumpRanges,
   sessionDumpRequest,
 } from "../src/client/session-dump-action.ts";
@@ -83,11 +82,5 @@ describe("adjustPromptOf", () => {
 
   test("keeps a prompt as written", () => {
     expect(adjustPromptOf("  要約して\n")).toBe("  要約して\n");
-  });
-});
-
-describe("dumpFileName", () => {
-  test("is the base name of the answered path", () => {
-    expect(dumpFileName("/d/dumps/a-20261213-120000.txt")).toBe("a-20261213-120000.txt");
   });
 });
