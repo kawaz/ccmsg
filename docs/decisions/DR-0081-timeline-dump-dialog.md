@@ -95,7 +95,7 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 
   | `model` | 探す命令 (無い時) | 実行する命令 |
   |---|---|---|
-  | `sonnet` | `claude` (`claude_not_found`) | `claude -p <文面> --model sonnet --effort low --permission-mode acceptEdits` |
+  | `sonnet` | `claude` (`claude_not_found`) | `claude -p <文面> --model sonnet --effort low --permission-mode acceptEdits --no-session-persistence` |
   | `hydrogen` | `agy` (`agy_not_found`) | `agy -p <文面> --model gemini-4-hydrogen-low --mode accept-edits` |
 
 - `agy` は普通の 1 回の `-p` 実行で、daemon の agy の常駐経路 ([DR-0066](./DR-0066-agy-conversation-tool.md)) の会話の記録や追跡には載せない。agy は effort をモデル名の強さで受ける
@@ -111,7 +111,7 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
   ```
 
 - 環境は起動コマンドと同じく、session_launcher の `clean_env` / `keep_env` (無ければ既定) で、セッションの変数を除き config dir だけを残す ([DR-0063](./DR-0063-project-auto-mode.md) §7 の `claude auto-mode defaults` と同じ)。stdin は閉じ、自分のプロセスグループで動かす
-- どちらも普通の `-p` として実行する。編集のモード (claude の `acceptEdits`、agy の `accept-edits`) と cwd の dump のディレクトリで、出力先への書き込みを確認なしで通す
+- どちらも普通の `-p` として実行する。編集のモード (claude の `acceptEdits`、agy の `accept-edits`) と cwd の dump のディレクトリで、出力先への書き込みを確認なしで通す。claude は `--no-session-persistence` で、この実行の transcript を残さない (会話ではなく 1 回のタスクなので)
 - 終了コード 0 で出力先のファイルがあれば、そのパスと大きさ (`bytes`) を答える。終了コードが 0 でない時と、0 でも出力先が無い時は `dump_adjust_failed` (命令の名前、終了コード、出力の末尾を msg に載せる)。`DUMP_ADJUST_TIMEOUT_MS` (15 分) を過ぎたらプロセスグループごと止めて `dump_adjust_timeout`
 - 遅い op だが、他の op と同じく 1 つの相関応答で返す ([DR-0029](./DR-0029-async-io-principle.md))
 

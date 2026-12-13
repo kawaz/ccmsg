@@ -80,6 +80,7 @@ export function dumpAdjustArgv(model: DumpAdjustModel, cmd: string, text: string
         "low",
         "--permission-mode",
         "acceptEdits",
+        "--no-session-persistence",
       ];
     case "hydrogen":
       return [cmd, "-p", text, "--model", "gemini-4-hydrogen-low", "--mode", "accept-edits"];

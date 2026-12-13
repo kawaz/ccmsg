@@ -120,6 +120,7 @@ describe("runDumpAdjust", () => {
         "low",
         "--permission-mode",
         "acceptEdits",
+        "--no-session-persistence",
       ],
     ],
     [
