@@ -478,8 +478,9 @@ export function sameRange(a: Range, b: Range): boolean {
 export const REPLY_ROW_ON = "data-comment-on";
 
 /** The region `quotable` is in: the nearest element around it that holds a
- * 返信 row (CommentReplyRow) as a child of its own. */
-function regionAround(quotable: Element): Element | null {
+ * 返信 row (CommentReplyRow) as a child of its own (the bubble whose 返信
+ * that is). Null outside a bubble with 返信 (Files). */
+export function regionAround(quotable: Element): Element | null {
   for (let at: Element | null = quotable; at !== null; at = at.parentElement) {
     if (Array.from(at.children).some((child) => child.hasAttribute(REPLY_ROW_ON))) return at;
   }

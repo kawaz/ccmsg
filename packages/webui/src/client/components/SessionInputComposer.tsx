@@ -33,7 +33,8 @@
 // localStorage に置くのは main だけ (comment と agent はメモリ、tab-drafts.ts)。
 // 引用できる選択範囲がある間、閉じた FAB の字は 💬 になり、押すと comment の
 // タブで開いてその引用にコメントを書く。開いたパネルでは comment のタブに 💬 が
-// 付き、押すとその引用に切り替わる。選択範囲の監視は document の
+// 付き、押すとその引用に切り替わる。吹き出しの「返信」も、選択範囲がその吹き出しの
+// 中にあれば同じ取り方でその引用を取る (lendQuoteTaker)。選択範囲の監視は document の
 // `selectionchange` だけ (useQuotableSelection.ts)。
 // effort の右は btw・後で・送る の 3 分割のボタン (SendSplitButton、DR-0062 §15)
 // で、選ばれている区画を押すか ⌘Enter でそれを実行する。既定は送る。
@@ -155,6 +156,7 @@ import { Tabs, type TabItem } from "./Tabs.tsx";
 import { SessionCommentsContext, type CommentWriting } from "./timeline/comment-context.ts";
 import {
   quotableChoiceIn,
+  regionAround,
   sameRange,
   timelineQuoteOf,
   type QuotableChoice,
@@ -489,12 +491,18 @@ export function SessionInputComposer({
   const chosenQuote = settledChoice !== null && !beingWritten(settledChoice) ? settledChoice : null;
   /** Takes the quote chosen for the comment tab, as a press does: the page's
    * selection as it is then, else the choice last seen (a tap on a phone
-   * lets go of the selection before its click comes). Whether there was one
-   * to take. */
-  const takeQuote = (): boolean => {
+   * lets go of the selection before its click comes). Only a choice `fits`
+   * accepts is taken. What to write on, null when there was none to take; the caller
+   * has the comment tab write on it. */
+  const takeQuote = (fits: (choice: QuotableChoice) => boolean): CommentWriting | null => {
     const now = quotableChoiceIn(document, sessionScreen());
-    const choice = now !== null && !beingWritten(now) ? now : chosenQuote;
-    if (choice === null) return false;
+    const choice =
+      now !== null && fits(now) && !beingWritten(now)
+        ? now
+        : chosenQuote !== null && fits(chosenQuote)
+          ? chosenQuote
+          : null;
+    if (choice === null) return null;
     const file = store.getState().sessionTrees.get(sid)?.file;
     const target = commentOnChoice(
       choice,
@@ -502,11 +510,26 @@ export function SessionInputComposer({
         ? file.response.content
         : null,
     );
-    if (target === null) return false;
+    if (target === null) return null;
     setTakenFrom({ key: target.key, range: choice.range });
+    return target;
+  };
+  /** Takes the quote chosen anywhere on the session's screen, and writes on
+   * it. Whether there was one to take. */
+  const writeOnQuote = (): boolean => {
+    const target = takeQuote(() => true);
+    if (target === null) return false;
     setWriting?.(target);
     return true;
   };
+  // A bubble's 返信 takes the quote chosen in that bubble as the FAB's 💬 and
+  // the comment tab do (DR-0062 §3): the screen asks this input for it as the
+  // 返信 is pressed. Lent again each render, so what is asked is what the
+  // input holds now.
+  const lendQuoteTaker = host?.lendQuoteTaker;
+  useLayoutEffect(() =>
+    lendQuoteTaker?.((region) => takeQuote((choice) => regionAround(choice.quotable) === region)),
+  );
   // The panel's height as a tab is pressed: the box that comes keeps it (its
   // textarea takes up the difference), so the tab pressed stays where it is.
   const heldPanelHeightRef = useRef<number | null>(null);
@@ -529,7 +552,7 @@ export function SessionInputComposer({
     // not it has settled into the tab's 💬 yet); else, coming from another
     // tab, the item selected.
     holdHeight();
-    if (takeQuote()) return;
+    if (writeOnQuote()) return;
     const item = writing === null ? (host?.selectedItem ?? null) : null;
     if (item !== null) setWriting?.(item);
     else heldPanelHeightRef.current = null;
@@ -537,7 +560,7 @@ export function SessionInputComposer({
   /** A press of the FAB: the panel opens, on the comment tab with the quote
    * chosen while the FAB shows 💬. */
   const openFromFab = () => {
-    if (chosenQuote !== null) takeQuote();
+    if (chosenQuote !== null) writeOnQuote();
     openPanel();
   };
 

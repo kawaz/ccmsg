@@ -18,9 +18,10 @@ export interface TimelineComments {
    * null while that tab is not the one chosen. */
   writing: CommentWriting | null;
   /** Opens the session's input on its comment tab, writing on `target` (a
-   * bubble's 返信, an unsent comment's 編集). Null where the session has no
-   * input to write in. */
-  writeOn: ((target: CommentWriting) => void) | null;
+   * bubble's 返信, an unsent comment's 編集), or on the quote chosen inside
+   * the region `quotesIn` (a 返信's bubble) when there is one
+   * (SessionComments). Null where the session has no input to write in. */
+  writeOn: ((target: CommentWriting, quotesIn?: Element) => void) | null;
   /** Says the item selected in the Timeline can be commented on, as
    * `target`; what it returns takes that back (SessionComments). */
   offerSelectedItem: (target: CommentTarget) => () => void;
@@ -113,6 +114,11 @@ export function writtenAnchorOf(
   return writing.anchor;
 }
 
+/** Takes the quote chosen inside the bubble whose region (comment-quotes.tsx
+ * regionAround) is `region` for the input's comment tab, giving what to
+ * write on (null: no quote chosen there). */
+export type QuoteTaker = (region: Element) => CommentWriting | null;
+
 /** A press that asks for something once: what, and a count that tells a
  * second press of the same from the first. */
 export interface Asked<T> {
@@ -135,9 +141,16 @@ export interface SessionComments {
   setWriting: (target: CommentWriting | null) => void;
   /** What a 返信 or an 編集 last asked the input to write on. */
   asked: Asked<CommentWriting> | null;
-  /** Asks the input to open on its comment tab and write on `target`. Null
-   * while the session has no input (it has ended, a Timeline shown alone). */
-  writeOn: ((target: CommentWriting) => void) | null;
+  /** Asks the input to open on its comment tab and write on `target`; with
+   * `quotesIn` (the region of a 返信's bubble), on the quote the input takes
+   * there instead when it takes one (`lendQuoteTaker`). Null while the
+   * session has no input (it has ended, a Timeline shown alone). */
+  writeOn: ((target: CommentWriting, quotesIn?: Element) => void) | null;
+  /** The input's own: it lends what takes the quote chosen inside a bubble,
+   * as its FAB's 💬 and its comment tab take one (the page's selection then,
+   * else the choice last read), and gives the quote it took to write on (null:
+   * none there). What it returns takes that back. */
+  lendQuoteTaker: (take: QuoteTaker) => () => void;
   /** The Timeline item selected (the URL's position) that can be commented
    * on, null when none is selected or the one selected cannot be. */
   selectedItem: CommentTarget | null;

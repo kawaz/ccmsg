@@ -7,6 +7,9 @@
 //     いる時は comment のタブに 💬 が付いて押せるようになり、押すとその引用に切り替わる。
 //     選択の両端に出すボタンは無い。保存時は応答・ユーザ発言の中なら selection アンカー、
 //     コメントの中なら comment アンカーの comment_add を送る
+//   - 吹き出しの「返信」は、引用できる選択がその吹き出しの中にあれば (押す前に選択が解かれていれば
+//     最後に読んだ選択)、FAB の 💬 と同じ引用へのコメントを書く。選択が無い・別の吹き出しの中に
+//     ある時は、その吹き出し全体へのコメントを書く
 //   - 差し出すのは選択が 1 つの `.quotable` の中に収まっている時だけ: 外へはみ出す選択、
 //     `.quotable` の外 (吹き出しの頭) の選択には差し出さない
 //   - 選択は読むだけで書き換えない。comment のタブを押した時は、その時の選択を取る
@@ -883,5 +886,97 @@ describe("the quotes painted (DR-0062 §12, §3, P31)", () => {
     expect(quoteWritten(root)).toBeUndefined();
     expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
     expect(bubble.querySelector("[data-comment-writing]")).not.toBeNull();
+  });
+});
+
+describe("a bubble's 返信 with a quote chosen (DR-0062 §3)", () => {
+  function replyOf(root: HTMLElement, uuid: string): HTMLButtonElement {
+    return instanceOf(
+      bubbleOf(root, uuid).querySelector(".tl-comment-reply"),
+      HTMLButtonElement,
+      `the 返信 of ${uuid}`,
+    );
+  }
+
+  // 何を保証するか (DR-0062 §3): 選択がその吹き出しの中にある時に「返信」を押すと、
+  // FAB の 💬 から開いた時と同じ引用へのコメントを書く (同じ selection アンカー、同じ
+  // 書いている途中のハイライト、吹き出しの縁は付けない)。選択は読むだけで書き換えない。
+  test("a quote chosen in its own bubble: 返信 writes on that quote, as the FAB's 💬 does", async () => {
+    const highlights = stubHighlights();
+    restores.push(highlights.restore);
+    const { root, adds, timers } = await open(rows());
+    const bubble = bubbleOf(root, ANSWER_UUID);
+    await choose(timers, quotableOf(root, ANSWER_UUID), "状態ファイル");
+    const selection = document.getSelection();
+    const before = selection?.getRangeAt(0).cloneRange();
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    expect(chosenInputTab(root)).toBe("comment");
+    expect(quoteWritten(root)).toBe("状態ファイル");
+    expect(document.activeElement).toBe(commentText(root));
+    expect(bubble.querySelector("[data-comment-writing]")).toBeNull();
+    expect(replyOf(root, ANSWER_UUID).getAttribute("aria-expanded")).toBe("false");
+    // The selection is as it was: only read.
+    const after = selection?.getRangeAt(0);
+    expect(after?.startContainer).toBe(before?.startContainer);
+    expect(after?.startOffset).toBe(before?.startOffset);
+    expect(after?.endOffset).toBe(before?.endOffset);
+    // The input takes the focus, and the choice goes.
+    await chooseRange(null);
+    await timers.run();
+    await painted();
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual(["状態ファイル"]);
+    await save(root, "どこの?");
+    expect(adds.map((add) => add.anchor)).toEqual([QUOTE]);
+  });
+
+  // 何を保証するか (DR-0062 §3): 押した時に選択が先に解かれていても (タップで選択が消える
+  // 端末)、最後に読んだ選択がその吹き出しの中なら、その引用へのコメントを書く。
+  test("the choice last read in its own bubble is taken when the selection has gone before the press", async () => {
+    const { root, adds, timers } = await open(rows());
+    await choose(timers, quotableOf(root, ANSWER_UUID), "状態ファイル");
+    await chooseRange(null);
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    expect(quoteWritten(root)).toBe("状態ファイル");
+    await save(root, "どこの?");
+    expect(adds.map((add) => add.anchor)).toEqual([QUOTE]);
+  });
+
+  // 何を保証するか (DR-0062 §3): 選択が無い時の「返信」は、その吹き出し全体へのコメントを書く。
+  test("with nothing chosen, 返信 writes on the whole bubble", async () => {
+    const highlights = stubHighlights();
+    restores.push(highlights.restore);
+    const { root, adds, timers } = await open(rows());
+    await timers.run();
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    await painted();
+    expect(chosenInputTab(root)).toBe("comment");
+    expect(quoteWritten(root)).toBeUndefined();
+    expect(bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-writing]")).not.toBeNull();
+    expect(highlights.painted("ccmsg-comment-writing")).toEqual([]);
+    await save(root, "全体へ");
+    expect(adds.map((add) => add.anchor)).toEqual([
+      { kind: "message", uuid: ANSWER_UUID, msg_start_with: ANSWER },
+    ]);
+  });
+
+  // 何を保証するか (DR-0062 §3): 選択が別の吹き出しの中にある時の「返信」は、押した吹き出し
+  // 全体へのコメントを書く (別の吹き出しの引用は取らない)。選択が落ち着く前でも後でも同じ。
+  test("with a quote chosen in another bubble, 返信 writes on its own whole bubble", async () => {
+    const { root, adds, timers } = await open(rows());
+    await chooseText(quotableOf(root, uuidOf("u", 1)), "question");
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    expect(quoteWritten(root)).toBeUndefined();
+    expect(bubbleOf(root, ANSWER_UUID).querySelector("[data-comment-writing]")).not.toBeNull();
+    await act(() => inputClose(root).click());
+    await timers.run();
+    // Settled, and the selection gone before the press: the choice last read
+    // is in the other bubble.
+    await chooseRange(null);
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    expect(quoteWritten(root)).toBeUndefined();
+    await save(root, "全体へ");
+    expect(adds.map((add) => add.anchor)).toEqual([
+      { kind: "message", uuid: ANSWER_UUID, msg_start_with: ANSWER },
+    ]);
   });
 });

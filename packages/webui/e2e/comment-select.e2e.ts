@@ -15,6 +15,9 @@
 // the screen. A Timeline item selected makes the comment tab pressable too:
 // it writes a comment on the whole message, and the bubble is marked.
 //
+// A bubble's 返信 pressed while text dragged over in that bubble is chosen
+// writes on the quote too, as the FAB's 💬 does.
+//
 // The selection is the browser's own throughout: a drag chooses text, a press
 // elsewhere lets go of it.
 //
@@ -288,6 +291,47 @@ for (const engine of BROWSERS) {
         await page.mouse.click(ground.x, ground.y);
         await page.waitForFunction(() => document.getSelection()?.isCollapsed !== false);
         await plusFab().waitFor();
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    // A bubble's 返信 pressed while text is chosen in that bubble (DR-0062 §3)
+    // writes on the quote, as the FAB's 💬 does: the head says the text
+    // chosen, it is painted as written on, the bubble is not marked, and
+    // what is kept is on the quote.
+    test(
+      "a drag chooses text in a response, and its 返信 writes on that quote",
+      async () => {
+        await open();
+        const chosen = await drag(page, RESPONSE, 60);
+        expect(chosen).not.toBe("");
+        const reply = page.locator(RESPONSE).getByRole("button", { name: "返信" });
+        await reply.click();
+        await panel().waitFor();
+        expect(await tab("comment").getAttribute("aria-selected")).toBe("true");
+        await panel().getByText(chosen, { exact: true }).waitFor();
+        await page.waitForFunction(
+          (target) =>
+            [...(CSS.highlights.get("ccmsg-comment-writing") ?? [])].some(
+              (range) => range instanceof Range && range.toString() === target,
+            ),
+          chosen,
+        );
+        expect(await reply.getAttribute("aria-expanded")).toBe("false");
+        const body = `返信から ${engine.name()}`;
+        await panel().getByRole("textbox", { name: "コメントの本文" }).fill(body);
+        await panel().getByRole("button", { name: "後で に切り替える" }).click();
+        await panel().getByRole("button", { name: "後で 溜める" }).click();
+        await panel().waitFor({ state: "detached" });
+        const kept = keptComments().find(
+          (record) => record.author === "user" && record.body === body,
+        );
+        expect(kept?.anchor).toMatchObject({
+          kind: "selection",
+          uuid: id(2),
+          msg_start_with: msgStartWithOf(ANSWER),
+          text: chosen,
+        });
       },
       E2E_TIMEOUT_MS,
     );

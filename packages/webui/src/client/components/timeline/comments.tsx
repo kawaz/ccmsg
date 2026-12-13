@@ -80,7 +80,9 @@ export function itemCommentTarget(uuid: string, on: ItemCommentOn): CommentTarge
 const NO_INPUT_TITLE = "このセッションには入力欄が無いので、コメントを書けない";
 
 /** The 返信 of an item (DR-0062 §3): opens the session's input on its
- * comment tab, writing a comment on the whole item. Only the items a person
+ * comment tab, writing a comment on the whole item, or, while a quote is
+ * chosen in the bubble's own text, on that quote (the input takes it as its
+ * FAB's 💬 and its comment tab do). Only the items a person
  * answers in a thread carry it: the main conversation's response, a person's
  * prompt, an agent's comment_reply, a ccmsg message, what is told to a
  * subagent or teammate and what it answers, and a comment of the person's
@@ -194,7 +196,7 @@ export function CommentReplyRow({
             aria-controls={sessionInputPanelId(comments.sid)}
             aria-expanded={writingHere}
             disabled={writeOn === null}
-            onClick={() => writeOn?.(target)}
+            onClick={() => writeOn?.(target, region ?? undefined)}
           />
         </span>
       </div>

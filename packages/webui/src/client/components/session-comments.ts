@@ -5,6 +5,7 @@ import type {
   Asked,
   CommentTarget,
   CommentWriting,
+  QuoteTaker,
   SessionComments,
 } from "./timeline/comment-context.ts";
 
@@ -21,10 +22,21 @@ export function useSessionCommentsState(
   const asked = useRef(0);
   const [taken, setWriting] = useState<CommentWriting | null>(null);
   const [askedWriting, setAskedWriting] = useState<Asked<CommentWriting> | null>(null);
-  const ask = useCallback((target: CommentWriting) => {
+  // What the input lends to take a quote chosen in a 返信's bubble: its own
+  // FAB's and comment tab's, so a 返信 takes the same quote they would.
+  const quoteTaker = useRef<QuoteTaker | null>(null);
+  const lendQuoteTaker = useCallback((take: QuoteTaker) => {
+    quoteTaker.current = take;
+    return () => {
+      if (quoteTaker.current === take) quoteTaker.current = null;
+    };
+  }, []);
+  const ask = useCallback((target: CommentWriting, quotesIn?: Element) => {
+    const quote = quotesIn === undefined ? null : (quoteTaker.current?.(quotesIn) ?? null);
+    const value = quote ?? target;
     asked.current += 1;
-    setWriting(target);
-    setAskedWriting({ value: target, seq: asked.current });
+    setWriting(value);
+    setAskedWriting({ value, seq: asked.current });
   }, []);
   // The items selected that can be commented on, in the order they said so:
   // one row may draw several items (a prompt of several ccmsg messages), and
@@ -70,6 +82,7 @@ export function useSessionCommentsState(
       setWriting,
       asked: askedWriting,
       writeOn,
+      lendQuoteTaker,
       selectedItem,
       offerSelectedItem,
       selected,
@@ -85,6 +98,7 @@ export function useSessionCommentsState(
       writing,
       askedWriting,
       writeOn,
+      lendQuoteTaker,
       selectedItem,
       offerSelectedItem,
       selected,
