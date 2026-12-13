@@ -43,13 +43,9 @@ export function dumpAdjustPrompt(input: string, output: string, prompt: string):
   ].join("\n");
 }
 
-/** The command line. `--safe-mode` keeps the person's plugins and hooks out of
- * the run (the ccmsg plugin would otherwise register it as one more session),
- * `--tools` leaves the model only the two file tools the job needs, and
- * `acceptEdits` with the dumps/ directory as the cwd lets it write there and
- * nowhere else without asking; anything that would ask is refused
- * (`--permission-prompts none`), since nobody is there to answer. The run is
- * not kept as a session (`--no-session-persistence`). */
+/** The command line: a plain `claude -p`. `acceptEdits` with the dumps/
+ * directory as the cwd lets the model write its output there without asking
+ * (nobody is there to answer). */
 export function dumpAdjustArgv(claude: string, text: string): string[] {
   return [
     claude,
@@ -59,14 +55,8 @@ export function dumpAdjustArgv(claude: string, text: string): string[] {
     DUMP_ADJUST_MODEL.model,
     "--effort",
     DUMP_ADJUST_MODEL.effort,
-    "--safe-mode",
     "--permission-mode",
     "acceptEdits",
-    "--permission-prompts",
-    "none",
-    "--no-session-persistence",
-    "--tools",
-    "Read,Write",
   ];
 }
 

@@ -36,7 +36,7 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 
 - ☰ のメニューに並ぶ操作の部品 (メニューは操作の入口だけにする)
 - daemon が読み書きする場所 (daemon の `dumps/` だけ。クライアントはパスを渡さない)
-- 書き直しのモデルの実行が、人の設定 (plugins・hooks) やセッションの環境を引き継ぐこと
+- 書き直しのモデルの実行が、セッションの環境を引き継ぐこと
 
 ## Decision
 
@@ -70,7 +70,7 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 - daemon は `claude` を daemon の PATH から探し (無ければ `claude_not_found`)、次の命令を `dumps/` を cwd にして 1 回実行する。モデルと effort は `session-dump-adjust.ts` の `DUMP_ADJUST_MODEL` の 1 か所で決める
 
   ```text
-  claude -p <文面> --model sonnet --effort low --safe-mode --permission-mode acceptEdits --permission-prompts none --no-session-persistence --tools Read,Write
+  claude -p <文面> --model sonnet --effort low --permission-mode acceptEdits
   ```
 
 - 文面は次のとおり。input と output は絶対パス
@@ -84,7 +84,7 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
   ```
 
 - 環境は起動コマンドと同じく、session_launcher の `clean_env` / `keep_env` (無ければ既定) で、セッションの変数を除き config dir だけを残す ([DR-0063](./DR-0063-project-auto-mode.md) §7 の `claude auto-mode defaults` と同じ)。stdin は閉じ、自分のプロセスグループで動かす
-- `--safe-mode` で人の plugins・hooks・CLAUDE.md を読ませない (ccmsg の plugin が、この実行を 1 つのセッションとして登録しないため)。道具は Read と Write だけにし、`acceptEdits` と cwd の `dumps/` で、`dumps/` への書き込みだけを確認なしで通す。確認が要る操作は断る (`--permission-prompts none`)
+- 普通の `claude -p` として実行する。`acceptEdits` と cwd の `dumps/` で、出力先への書き込みを確認なしで通す
 - 終了コード 0 で出力先のファイルがあれば、そのパスを答える。終了コードが 0 でない時と、0 でも出力先が無い時は `dump_adjust_failed` (終了コードと出力の末尾を msg に載せる)。`DUMP_ADJUST_TIMEOUT_MS` (15 分) を過ぎたらプロセスグループごと止めて `dump_adjust_timeout`
 - 遅い op だが、他の op と同じく 1 つの相関応答で返す ([DR-0029](./DR-0029-async-io-principle.md))
 
@@ -95,11 +95,10 @@ Timeline を見ている人が、セッションの会話を、範囲と除外�
 | `session_dump_file` に調整プロンプトを足し、1 つの op で dump と書き直しを済ませる | 書き直しが終わるまで dump のパスを出せず、書き直しに失敗した時に dump のパスを出す形が応答の形に混ざる |
 | クライアントが dump の絶対パスを `session_dump_adjust` に渡す | daemon が読み書きする場所をクライアントが名指せる形になる。名前だけを受け、`dumps/` の中に限る |
 | daemon が dump を読んで本文を `claude -p` の stdin に流し、stdout を出力先に書く | kawaz の指示の文面 (input と output のパスを渡して書き出させる) と違う |
-| agy の hydrogen で書き直す | daemon の agy の経路は会話の記録・step の追跡を持つ常駐の作りで、1 回の非対話の実行に使う安い入口が無い。モデルの選択は `DUMP_ADJUST_MODEL` の 1 か所に置く |
 
 ## Consequences
 
-- 書き直しの実行は人の plugins・hooks・CLAUDE.md を使わない。調整プロンプトに書いたことだけが指示になる
+- 書き直しの実行は普通の `claude -p` で、人の設定 (plugins・hooks・CLAUDE.md) がそのまま効く
 - 書き直しの実行中 (数分かかりうる) はダイアログを閉じられない
 - `dumps/` に書き直したファイルが増える。daemon は消さない
 - dump の範囲の基準は、☰ を開いた項目 (選択位置) に限られる。選択位置の無い入口から開くと「すべて」だけになる

@@ -102,14 +102,8 @@ describe("runDumpAdjust", () => {
       "sonnet",
       "--effort",
       "low",
-      "--safe-mode",
       "--permission-mode",
       "acceptEdits",
-      "--permission-prompts",
-      "none",
-      "--no-session-persistence",
-      "--tools",
-      "Read,Write",
     ]);
   });
 
