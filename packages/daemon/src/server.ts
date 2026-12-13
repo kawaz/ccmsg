@@ -371,8 +371,10 @@ import { tryAcquireLock, type LockHandle } from "./flock.ts";
 import {
   productionClaudeUpdateDeps,
   runClaudeUpdate,
+  runCommandUntil,
   type ClaudeUpdateDeps,
 } from "./claude-update.ts";
+import { runDumpAdjust, type DumpAdjustDeps } from "./session-dump-adjust.ts";
 import {
   type HttpApp,
   type HttpFallback,
@@ -739,6 +741,9 @@ export interface Daemon {
   claudeUpdateRunning: boolean;
   /** Where claude_update finds and runs `claude` (claude-update.ts). */
   claudeUpdateDeps: ClaudeUpdateDeps;
+  /** Where session_dump_adjust finds and runs `claude -p`
+   * (session-dump-adjust.ts, DR-0081 §3). */
+  dumpAdjustDeps: DumpAdjustDeps;
   /** Each project's autoMode, `<configDir>/project-auto-mode.json`
    * (project-auto-mode.ts, DR-0063). */
   projectAutoMode: ProjectAutoModeStore;
@@ -1039,6 +1044,21 @@ export function createDaemon(host: DaemonHost): Daemon {
     }),
     claudeUpdateRunning: false,
     claudeUpdateDeps: productionClaudeUpdateDeps(host.env),
+    dumpAdjustDeps: {
+      which: () => Bun.which("claude", { PATH: host.env.PATH ?? "" }),
+      // In a launch command's environment, as auto_mode_defaults_read's
+      // claude (DR-0063 §7): no session's variables but the config dir.
+      run: (argv, cwd, deadline) => {
+        const launcher = daemon.config.session_launcher;
+        const env = withoutEnvPatterns(
+          host.env,
+          launcher?.clean_env ?? SESSION_ENV_CLEAN,
+          launcher?.keep_env ?? SESSION_ENV_KEEP,
+        );
+        return runCommandUntil(argv, { env, cwd }, deadline);
+      },
+      now: () => Date.now(),
+    },
     projectAutoMode: new ProjectAutoModeStore(paths.projectAutoMode),
     autoModeDefaults: new AutoModeDefaultsCache({
       which: () => Bun.which("claude", { PATH: host.env.PATH ?? "" }),
@@ -3517,6 +3537,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "session_search",
   "fork_origin",
   "session_dump_file",
+  "session_dump_adjust",
   "agy_response_read",
   "agy_step_output_read",
   "agents",
@@ -5867,6 +5888,23 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         entries: dump.entries.length,
         bytes: fs.statSync(dumpFile).size,
       });
+      return;
+    }
+
+    case "session_dump_adjust": {
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'session_dump_adjust' requires user role");
+        return;
+      }
+      // Waits for a whole model run (minutes); the concurrent dispatch keeps
+      // it from holding up other ops (DR-0029).
+      const adjusted = await runDumpAdjust(daemon.dumpAdjustDeps, {
+        dumpsDir: daemon.paths.dumps,
+        file: req.file,
+        prompt: req.prompt,
+      });
+      if (!adjusted.ok) sendErr(conn, adjusted.code, adjusted.msg);
+      else send(conn, { ok: true, path: adjusted.path });
       return;
     }
 

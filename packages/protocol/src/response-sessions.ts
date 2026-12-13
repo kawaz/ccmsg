@@ -597,12 +597,20 @@ export type ForkOriginResponse = Output<typeof ForkOriginResponseSchema>;
  * say how much was written without reading the file back. */
 export const SessionDumpFileResponseSchema = v.object({
   ok: v.literal(true),
-  /** Absolute path of the written JSONL file, on the daemon host. */
+  /** Absolute path of the written dump file (text), on the daemon host. */
   path: v.string(),
   entries: v.number(),
   bytes: v.number(),
 });
 export type SessionDumpFileResponse = Output<typeof SessionDumpFileResponseSchema>;
+
+/** Where a `session_dump_adjust` run wrote the adjusted dump. */
+export const SessionDumpAdjustResponseSchema = v.object({
+  ok: v.literal(true),
+  /** Absolute path of the adjusted file, on the daemon host, beside the dump. */
+  path: v.string(),
+});
+export type SessionDumpAdjustResponse = Output<typeof SessionDumpAdjustResponseSchema>;
 
 /** One live session process, as Claude Code records it in
  * `<config dir>/sessions/<pid>.json`, annotated with which CLAUDE_CONFIG_DIR

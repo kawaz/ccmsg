@@ -366,6 +366,13 @@ export const ErrorCode = {
   // does not read. The msg says which. Nothing is kept; the next read runs it
   // again.
   auto_mode_defaults_unavailable: "auto_mode_defaults_unavailable",
+  // session_dump_adjust (DR-0081 §3): the model run ended without the
+  // adjusted file — it exited non-zero, or exited 0 without writing it. The
+  // msg carries the exit code and the gist of what it printed.
+  dump_adjust_failed: "dump_adjust_failed",
+  // session_dump_adjust: the model run did not end within
+  // DUMP_ADJUST_TIMEOUT_MS and was stopped.
+  dump_adjust_timeout: "dump_adjust_timeout",
   // comment_update / comment_delete / queue_send / unconfirmed_settle /
   // comment_resolve / prompt_queue_update / prompt_queue_delete (DR-0062 §9): the record is not the version the person
   // saw (another tab or device changed or sent it first). Nothing changed.

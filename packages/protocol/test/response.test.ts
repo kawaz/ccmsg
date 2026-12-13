@@ -793,6 +793,7 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
     { ok: true, origin: null },
   ],
   session_dump_file: [{ ok: true, path: "/d/dumps/a.txt", entries: 3, bytes: 100 }],
+  session_dump_adjust: [{ ok: true, path: "/d/dumps/a-adjusted-20261213-120500.txt" }],
   agents: [
     {
       ok: true,

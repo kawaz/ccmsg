@@ -126,6 +126,22 @@ describe("session_dump_file op", () => {
     expect(written).not.toContain("hello");
   });
 
+  // The dump dialog's 「ここまで」 is this bound: the selected record and
+  // everything before it.
+  test("passes a record-uuid upper bound through to the dump", async () => {
+    const { daemon } = daemonWith({ transcript: true });
+    const reply = await requestOk(daemon, USER, {
+      op: "session_dump_file",
+      request_id: "q7",
+      sid: SID,
+      until: RECORD_1,
+    });
+    expect(reply.entries).toBe(1);
+    const written = fs.readFileSync(reply.path, "utf8");
+    expect(written).toContain("hello");
+    expect(written).not.toContain("second");
+  });
+
   test("reports a uuid this session never recorded as an error event", async () => {
     const { daemon } = daemonWith({ transcript: true });
     const reply = await requestError(daemon, USER, {

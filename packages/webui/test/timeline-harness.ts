@@ -9,6 +9,7 @@ import type {
   AgentTranscriptRef,
   ForkOrigin,
   ReplyOf,
+  SessionDumpFileRequest,
   SessionPermit,
   BookmarkRow,
   SessionSay,
@@ -81,6 +82,15 @@ export class FakeTranscriptWs {
   /** bookmark_set の要求 (送られた順)。daemon と同じく、答える前に新しい
    * ev:"bookmarks" を store に入れる。 */
   readonly bookmarkSets: Array<{ sid: string; uuid: string; on: boolean }> = [];
+  /** session_dump_file の要求 (送られた順)。答えは `/d/dumps/dump-<n>.txt`。 */
+  readonly dumpFiles: Array<Omit<SessionDumpFileRequest, "op" | "request_id">> = [];
+  /** session_dump_adjust の要求 (送られた順)。 */
+  readonly dumpAdjusts: Array<{ file: string; prompt: string }> = [];
+  /** session_dump_adjust の答え (既定は成功)。 */
+  dumpAdjustReply: ReplyOf<"session_dump_adjust"> = {
+    ok: true,
+    path: "/d/dumps/dump-adjusted.txt",
+  };
   readonly handle: WsHandle;
 
   constructor(store: Store) {
@@ -125,6 +135,15 @@ export class FakeTranscriptWs {
       forkOrigin: (sid) => {
         this.forkOrigins.push(sid);
         return Promise.resolve({ ok: true, origin: this.origin });
+      },
+      sessionDumpFile: (params) => {
+        this.dumpFiles.push(params);
+        const path = `/d/dumps/dump-${String(this.dumpFiles.length)}.txt`;
+        return Promise.resolve({ ok: true, path, entries: 2, bytes: 10 });
+      },
+      sessionDumpAdjust: (file, prompt) => {
+        this.dumpAdjusts.push({ file, prompt });
+        return Promise.resolve(this.dumpAdjustReply);
       },
       agyStepOutputRead: (sid, agyid, step) => {
         this.agyStepOutputReads.push({ sid, agyid, step });

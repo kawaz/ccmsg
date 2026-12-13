@@ -9998,13 +9998,6 @@ a.tl-attachment-file-path {
   align-items: stretch;
 }
 
-.tl-float-note {
-  max-width: 16rem;
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--font-size-xs);
-}
-
 .tl-float-action {
   padding: var(--space-4) var(--space-9);
   border: 1px solid var(--border);
@@ -10017,44 +10010,136 @@ a.tl-attachment-file-path {
   cursor: pointer;
 }
 
-/* dump の操作一式 (除くものの 2 択、ボタン、書き出したパス、説明) の縦積み。 */
-.tl-float-dump {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-5);
+/* --- dump のダイアログ (timeline/actions.tsx の DumpDialog、DR-0081) --- */
+
+/* 吹き出しの中に置くダイアログの包み。中身は top layer に出るので、包み自体は
+ * 足元の行の並びに場所を取らない。 */
+.tl-dump-dialog-host {
+  display: contents;
 }
 
-/* 「何を除くか」の 2 択。ボタンの前に置いて、押す前に効くものだと分かる位置に。 */
-.tl-float-dump-opts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  color: var(--fg-muted);
-  font-size: var(--font-size-2xs);
+/* 出現と消滅は短いフェードと小さな縦の移動。閉じる時は ModalDialog が
+ * close() してから、この transition の終わりを待って外す。 */
+@media (prefers-reduced-motion: no-preference) {
+  .modal-dialog.dump-dialog,
+  .modal-dialog.dump-dialog::backdrop {
+    transition:
+      opacity 150ms ease-out,
+      translate 150ms ease-out,
+      display 150ms allow-discrete,
+      overlay 150ms allow-discrete;
+  }
+
+  .modal-dialog.dump-dialog:not([open]) {
+    opacity: 0;
+    translate: 0 0.5rem;
+  }
+
+  .modal-dialog.dump-dialog:not([open])::backdrop {
+    opacity: 0;
+  }
+
+  @starting-style {
+    .modal-dialog.dump-dialog[open] {
+      opacity: 0;
+      translate: 0 0.5rem;
+    }
+
+    .modal-dialog.dump-dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
 }
 
-.tl-float-dump-opts label {
+/* 除外・範囲・調整プロンプト・実行の縦積み。 */
+.dump-dialog-form {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+/* 除外と範囲: 見出しの後に選択肢を横に並べる (狭ければ折り返す)。 */
+.dump-dialog-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-10);
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.dump-dialog-field legend {
+  float: left;
+  min-width: 7em;
+  padding: 0;
+  font-weight: 600;
+}
+
+.dump-dialog-field label {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-4);
   cursor: pointer;
 }
 
-/* 出力先の絶対パスはコピーして別セッションに渡すためのものなので、折り返して
- * 全体を見せる (省略すると渡せない)。 */
-.tl-float-dump-path {
-  max-width: 16rem;
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: 0.35rem;
-  background: var(--bg);
-  color: var(--fg);
+.dump-dialog-field label:has(input:disabled) {
+  color: var(--fg-muted);
+  cursor: default;
+}
+
+.dump-dialog-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  font-weight: 600;
+}
+
+.dump-dialog-prompt textarea {
+  font-weight: normal;
+  field-sizing: content;
+  max-height: 40dvh;
+}
+
+.dump-dialog-note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--font-size-sm);
+}
+
+.dump-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 書き出したパスは別のセッションに渡すためのものなので、折り返して全体を
+ * 見せる (省略すると渡せない)。コピーのボタンは右端。 */
+.dump-dialog-path {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+}
+
+.dump-dialog-path-label {
+  flex: none;
+  min-width: 4em;
+  color: var(--fg-muted);
+  font-size: var(--font-size-sm);
+}
+
+.dump-dialog-path code {
+  flex: 1;
+  min-width: 0;
   font-family: ui-monospace, monospace;
-  font-size: var(--font-size-2xs);
-  text-align: left;
+  font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
-  cursor: pointer;
+  user-select: all;
+}
+
+.dump-dialog-copy {
+  flex: none;
+  padding: var(--space-3) var(--space-8);
+  font-size: var(--font-size-sm);
 }
 
 .tl-auto-open {

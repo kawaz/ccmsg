@@ -71,7 +71,7 @@
 | raw JSONL 表示モード | `RawLineRow` + `raw-view-mode.ts` | — | 移す | デバッグ動線として日常的に使用 |
 | `raw-view-mode` の購読 API 3 つ | `RAW_PRETTY_KEY` / `getRawViewPretty` / `subscribeRawViewPretty` | — | 落とす候補 | 参照 0、購読機構だけが浮いている |
 | 翻訳 (plamo / host / browser 3 経路) | `translate.ts` + `plamo-translate.ts` + `useTranslatedText` + `op:translate` | DR-0023 / DR-0049 | 移す | DR-0023 Accepted (PoC 全項目成立)、hello の能力フラグ付き。plamo は hello の `translate_plamo_url` とブラウザからの `/health` |
-| dump 出力アクション | `DumpFileAction` + `session-dump-action.ts` + `op:session_dump_file` | — | 移す | daemon op と純関数層が揃っている |
+| dump のダイアログ | `DumpDialog` + `session-dump-action.ts` + `op:session_dump_file` / `op:session_dump_adjust` | — | 移す | daemon op と純関数層が揃っている |
 | ミニ status パネル (TL 内) | `Timeline()` + `session-status-view.ts` | DR-0020 | 移す | Status タブと派生を共有 |
 | 右端フロートパネル | `timeline-side-panel.ts` + `Timeline()` | — | 保留 | Status タブ・ツールバーと役割が重複。統合可否は kawaz 裁定 |
 | メッセージ hover ツールバー | `Timeline()` ツールバー | issue 2026-08-20-timeline-message-hover-toolbar | 保留 | issue が active。新 webui で作り直すなら仕様確定が先 |

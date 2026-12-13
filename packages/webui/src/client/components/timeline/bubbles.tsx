@@ -10,7 +10,7 @@ import { type TranslationAvailability, useBubbleTranslationTab } from "./transla
 import { BubbleFooter } from "./BubbleFooter.tsx";
 import { SegmentView } from "./segments.tsx";
 import { systemMessageRawText } from "./system-messages.tsx";
-import { DumpFileAction } from "./actions.tsx";
+import { DumpDialog } from "./actions.tsx";
 import { CommentReplyRow, CommentReplyHead, useReplyMarks } from "./comments.tsx";
 
 /** 本文の表示形式のタブ (md / source)。assistant・ユーザ・`comment_reply` の
@@ -112,7 +112,7 @@ export function UserPromptBubble({
 
 /** assistant バブルのハンバーガーから開く「重い操作」一式に必要なもの。
  *
- * dump は URL の選択位置 (`position`) に紐づく操作のままで、バブルの
+ * dump は URL の選択位置 (`position`) を範囲の基準にする操作で、バブルの
  * ツールバーはその導線を増やすだけ (不可逆・重い操作は明示選択に留め、
  * hover だけで発火させない)。ハンバーガーを開く操作自体がその明示選択に
  * 当たるため、開いた項目をその場で選択位置にする。 */
@@ -124,13 +124,17 @@ export interface BubbleActions {
   onSelect: (uuid: string) => void;
 }
 
-function BubbleActionsMenu({ actions }: { actions: BubbleActions }) {
+/** ハンバーガーのメニュー。項目は操作の入口だけを並べ、選ぶものは開いた
+ * ダイアログに置く (DR-0081 §1)。 */
+function BubbleActionsMenu({ onDump }: { onDump: () => void }) {
   return (
-    // 本文クリックは項目選択のトグルなので、メニュー内の余白 / 説明文への
-    // クリックがそこへ伝播すると、開いたばかりのメニューの足元 (選択位置) が
-    // 外れる。メニューの中はメニューの中で完結させる。
+    // 本文クリックは項目選択のトグルなので、メニュー内の余白へのクリックが
+    // そこへ伝播すると、開いたばかりのメニューの足元 (選択位置) が外れる。
+    // メニューの中はメニューの中で完結させる。
     <div class="tl-msg-menu" onClick={(e) => e.stopPropagation()}>
-      <DumpFileAction sid={actions.sid} position={actions.position} />
+      <button type="button" class="tl-float-action" onClick={onDump}>
+        チャットを dump
+      </button>
     </div>
   );
 }
@@ -167,6 +171,7 @@ export function AssistantBubble({
   });
   const [source, setSource] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dumpOpen, setDumpOpen] = useState(false);
 
   // メニューは選択位置に紐づいて意味を持つので、選択が他の項目へ移ったら
   // 畳む (残すと、開いた項目でなく選択中の別の項目への操作になる)。
@@ -238,7 +243,25 @@ export function AssistantBubble({
             >
               ☰
             </button>
-            {menuOpen ? <BubbleActionsMenu actions={actions} /> : null}
+            {menuOpen ? (
+              <BubbleActionsMenu
+                onDump={() => {
+                  setMenuOpen(false);
+                  setDumpOpen(true);
+                }}
+              />
+            ) : null}
+            {dumpOpen ? (
+              // ダイアログは top layer に出るが DOM では吹き出しの中にあるので、
+              // 中のクリックが本文の選択トグルへ伝播しないよう包みで止める。
+              <div class="tl-dump-dialog-host" onClick={(e) => e.stopPropagation()}>
+                <DumpDialog
+                  sid={actions.sid}
+                  position={actions.position}
+                  onClose={() => setDumpOpen(false)}
+                />
+              </div>
+            ) : null}
           </div>
         )}
       </BubbleFooter>

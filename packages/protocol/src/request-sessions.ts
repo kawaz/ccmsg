@@ -675,6 +675,22 @@ export const SessionDumpFileRequestSchema = v.object({
 });
 export type SessionDumpFileRequest = Output<typeof SessionDumpFileRequestSchema>;
 
+/**
+ * Rewrite a dump `session_dump_file` wrote, by running a model once
+ * non-interactively over it with the person's prompt (user role only,
+ * DR-0081 §3). `file` is the dump's file name inside the daemon's `dumps/`
+ * (the base name of the path `session_dump_file` answered), never a path:
+ * the daemon reads and writes nowhere but its own `dumps/`. The answer is the
+ * path of the adjusted file, written beside the dump. Slow: it waits for the
+ * whole model run.
+ */
+export const SessionDumpAdjustRequestSchema = v.object({
+  op: v.literal("session_dump_adjust"),
+  file: v.pipe(v.string(), v.minLength(1)),
+  prompt: v.pipe(v.string(), v.minLength(1)),
+});
+export type SessionDumpAdjustRequest = Output<typeof SessionDumpAdjustRequestSchema>;
+
 /** One-shot fetch of the latest agents rows (user role
  * only). The webui uses this for the initial paint; subsequent changes arrive
  * as `ev:"agents"` stream events. */

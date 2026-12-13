@@ -121,48 +121,57 @@ function killGroup(pid: number): void {
   }
 }
 
-/** The real host: `Bun.which` over the daemon's PATH, and a child in its own
- * process group (setsid) whose output is drained concurrently (a child
- * writing past a pipe's buffer to an unread stream would block forever, as
- * session-kill.ts's runCommand notes). At the deadline the whole group is
- * killed: a process the command started keeps its pipes open, and the reads
- * would otherwise wait for it after the command itself is gone. */
+/** Run `argv` with stdin closed, as a child in its own process group (setsid)
+ * whose output is drained concurrently (a child writing past a pipe's buffer
+ * to an unread stream would block forever, as session-kill.ts's runCommand
+ * notes). At `deadline` (epoch ms) the whole group is killed: a process the
+ * command started keeps its pipes open, and the reads would otherwise wait for
+ * it after the command itself is gone. `cwd` unset runs it in the daemon's. */
+export async function runCommandUntil(
+  argv: readonly string[],
+  opts: { env: Readonly<Record<string, string | undefined>>; cwd?: string },
+  deadline: number,
+): Promise<CommandRun> {
+  const proc = Bun.spawn([...argv], {
+    env: { ...opts.env },
+    ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
+  let exited = false;
+  let timedOut = false;
+  const timer = setTimeout(
+    () => {
+      timedOut = !exited;
+      killGroup(proc.pid);
+    },
+    Math.max(0, deadline - Date.now()),
+  );
+  try {
+    const [code, stdout, stderr] = await Promise.all([
+      proc.exited.then((c) => {
+        exited = true;
+        return c;
+      }),
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    return timedOut ? { kind: "timed_out" } : { kind: "exited", code, stdout, stderr };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The real host: `Bun.which` over the daemon's PATH, and runCommandUntil in
+ * the daemon's cwd. */
 export function productionClaudeUpdateDeps(
   env: Readonly<Record<string, string | undefined>>,
 ): ClaudeUpdateDeps {
   return {
     which: () => Bun.which("claude", { PATH: env.PATH ?? "" }),
-    run: async (argv, deadline) => {
-      const proc = Bun.spawn([...argv], {
-        env: { ...env },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        detached: true,
-      });
-      let exited = false;
-      let timedOut = false;
-      const timer = setTimeout(
-        () => {
-          timedOut = !exited;
-          killGroup(proc.pid);
-        },
-        Math.max(0, deadline - Date.now()),
-      );
-      try {
-        const [code, stdout, stderr] = await Promise.all([
-          proc.exited.then((c) => {
-            exited = true;
-            return c;
-          }),
-          new Response(proc.stdout).text(),
-          new Response(proc.stderr).text(),
-        ]);
-        return timedOut ? { kind: "timed_out" } : { kind: "exited", code, stdout, stderr };
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    run: (argv, deadline) => runCommandUntil(argv, { env }, deadline),
     now: () => Date.now(),
   };
 }

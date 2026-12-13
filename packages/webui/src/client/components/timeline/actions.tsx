@@ -1,9 +1,16 @@
-// 選択中の項目に対する操作 (dump) と fork 地点の区切り線。
+// 選択中の項目に対する操作 (dump のダイアログ) と fork 地点の区切り線。
 import { useState } from "preact/hooks";
 import { type ForkOrigin } from "@ccmsg/protocol";
 import { sessionHref } from "../../locator.ts";
 import { useApp } from "../../context.ts";
-import { isScopedDump, sessionDumpRequest } from "../../session-dump-action.ts";
+import {
+  adjustPromptOf,
+  dumpFileName,
+  dumpRanges,
+  sessionDumpRequest,
+  type DumpRange,
+} from "../../session-dump-action.ts";
+import { ModalDialog } from "../ModalDialog.tsx";
 
 /** The seam in a forked session: everything above it was copied from the
  * ancestor when the fork was taken, everything below is this session's own.
@@ -23,93 +30,224 @@ export function ForkDivider({ origin }: { origin: ForkOrigin }) {
   );
 }
 
-/** dump をファイルに書き出すアクションの状態。path は daemon ホスト上の絶対
- * パスで、次にすることは「別のセッションに渡す」なので表示したまま残す。 */
-type DumpActionState =
-  | { kind: "idle" }
-  | { kind: "running" }
-  | { kind: "done"; path: string; entries: number }
-  | { kind: "error"; msg: string };
+/** 書き出した dump。path は daemon ホスト上の絶対パスで、次にすることは
+ * 「別のセッションに渡す」なので表示したまま残す。 */
+interface WrittenDump {
+  path: string;
+  entries: number;
+}
 
-/** dump をファイルに書き出すアクション。無選択ならセッション全体、項目を
- * 選択中ならその record 以降 (選択自身を含む) を切り出す。放棄された分岐上の
- * record も正当な起点 (session-dump-action.ts 参照)。 */
-export function DumpFileAction({ sid, position }: { sid: string; position: string }) {
-  const { ws } = useApp();
-  const [state, setState] = useState<DumpActionState>({ kind: "idle" });
-  // 既定はどちらも OFF = 全部入り。dump の第一用途が「記憶の引き継ぎ」で、
-  // 削るかどうかは渡す相手次第なので、削る側を明示操作にする。
-  const [noThinking, setNoThinking] = useState(false);
-  const [noAgent, setNoAgent] = useState(false);
-  const scoped = isScopedDump(position);
+/** 実行の進み具合 (DR-0081 §2)。dump を書いてから、調整プロンプトがあれば
+ * 調整する。調整に失敗しても dump のパスは残す。 */
+type DumpRun =
+  | { kind: "idle" }
+  | { kind: "dumping" }
+  | { kind: "dump_failed"; msg: string }
+  | { kind: "adjusting"; dump: WrittenDump }
+  | { kind: "done"; dump: WrittenDump; adjusted: string | null }
+  | { kind: "adjust_failed"; dump: WrittenDump; msg: string };
+
+const RANGES: readonly DumpRange[] = ["all", "until", "since"];
+
+const RANGE_LABELS: Record<DumpRange, string> = {
+  all: "すべて",
+  until: "ここまで",
+  since: "ここから",
+};
+
+/** パスとそのコピーのボタン。コピーできない環境 (insecure context、権限の
+ * 拒否) でも、パスは選択できる字のまま画面に残る。 */
+function CopyablePath({ label, path }: { label: string; path: string }) {
+  const [copied, setCopied] = useState(false);
   return (
-    <div class="tl-float-dump">
-      <div class="tl-float-dump-opts">
-        <label>
-          <input
-            type="checkbox"
-            checked={noThinking}
-            onChange={(e) => setNoThinking(e.currentTarget.checked)}
-          />
-          thinking を除く
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={noAgent}
-            onChange={(e) => setNoAgent(e.currentTarget.checked)}
-          />
-          agent 機構を除く
-        </label>
-      </div>
+    <div class="dump-dialog-path">
+      <span class="dump-dialog-path-label">{label}</span>
+      <code>{path}</code>
       <button
         type="button"
-        class="tl-float-action"
-        disabled={state.kind === "running"}
+        class="status-action-open dump-dialog-copy"
         onClick={() => {
-          setState({ kind: "running" });
-          void ws
-            .sessionDumpFile(sessionDumpRequest({ sid, position, noThinking, noAgent }))
-            .then((res) => {
-              if (!res.ok) {
-                setState({ kind: "error", msg: res.error.msg });
-                return;
-              }
-              setState({ kind: "done", path: res.path, entries: res.entries });
-            })
-            .catch((e: unknown) => setState({ kind: "error", msg: String(e) }));
+          void navigator.clipboard
+            ?.writeText(path)
+            .then(() => setCopied(true))
+            .catch(() => setCopied(false));
         }}
       >
-        {state.kind === "running"
-          ? "dump 出力中…"
-          : scoped
-            ? "この項目以降を dump"
-            : "セッション全体を dump"}
+        {copied ? "コピー済み" : "コピー"}
       </button>
-      {state.kind === "done" ? (
-        <button
-          type="button"
-          class="tl-float-dump-path"
-          title="クリックでコピー"
-          onClick={() => {
-            void navigator.clipboard?.writeText(state.path).catch(() => {
-              // clipboard unavailable (insecure context, permission denied) —
-              // the path stays selectable on screen.
-            });
-          }}
-        >
-          {state.path}
-        </button>
-      ) : null}
-      <p class="tl-float-note">
-        {state.kind === "done"
-          ? `${state.entries} 件をテキストで書き出しました。パスをクリックでコピーできます。`
-          : state.kind === "error"
-            ? `dump に失敗しました: ${state.msg}`
-            : scoped
-              ? "選択中の項目を含め、それ以降を daemon ホストの dumps/ にテキストで書き出します。選択を解除するとセッション全体になります。"
-              : "セッション全体 (todos / agents + 会話) を daemon ホストの dumps/ にテキストで書き出します。項目を選択すると、そこ以降だけを切り出せます。"}
-      </p>
     </div>
   );
+}
+
+/** 「チャットを dump」のダイアログ (DR-0081)。除外・範囲・調整プロンプトを
+ * 選んで実行する。範囲の「ここまで」「ここから」は Timeline で選択中の項目が
+ * 基準で、その項目を含む。選択が無ければ「すべて」だけを選べる。 */
+export function DumpDialog({
+  sid,
+  position,
+  onClose,
+}: {
+  sid: string;
+  position: string;
+  onClose: () => void;
+}) {
+  const { ws } = useApp();
+  // 除外は既定でどちらも OFF = 全部入り。dump の第一用途が「記憶の引き継ぎ」
+  // で、削るかどうかは渡す相手次第なので、削る側を明示操作にする。
+  const [noThinking, setNoThinking] = useState(false);
+  const [noAgent, setNoAgent] = useState(false);
+  const [range, setRange] = useState<DumpRange>("all");
+  const [prompt, setPrompt] = useState("");
+  const [run, setRun] = useState<DumpRun>({ kind: "idle" });
+  const ranges = dumpRanges(position);
+  const running = run.kind === "dumping" || run.kind === "adjusting";
+
+  async function execute(): Promise<void> {
+    const adjustPrompt = adjustPromptOf(prompt);
+    setRun({ kind: "dumping" });
+    let dump: WrittenDump;
+    try {
+      const res = await ws.sessionDumpFile(
+        sessionDumpRequest({ sid, position, range, noThinking, noAgent }),
+      );
+      if (!res.ok) {
+        setRun({ kind: "dump_failed", msg: res.error.msg });
+        return;
+      }
+      dump = { path: res.path, entries: res.entries };
+    } catch (e: unknown) {
+      setRun({ kind: "dump_failed", msg: String(e) });
+      return;
+    }
+    if (adjustPrompt === null) {
+      setRun({ kind: "done", dump, adjusted: null });
+      return;
+    }
+    setRun({ kind: "adjusting", dump });
+    try {
+      const res = await ws.sessionDumpAdjust(dumpFileName(dump.path), adjustPrompt);
+      setRun(
+        res.ok
+          ? { kind: "done", dump, adjusted: res.path }
+          : { kind: "adjust_failed", dump, msg: res.error.msg },
+      );
+    } catch (e: unknown) {
+      setRun({ kind: "adjust_failed", dump, msg: String(e) });
+    }
+  }
+
+  return (
+    <ModalDialog title="チャットを dump" closable={!running} onClose={onClose} class="dump-dialog">
+      <div class="modal-dialog-body">
+        <form
+          class="dump-dialog-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void execute();
+          }}
+        >
+          <fieldset class="dump-dialog-field" disabled={running}>
+            <legend>除外</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={noThinking}
+                onChange={(e) => setNoThinking(e.currentTarget.checked)}
+              />
+              thinking
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={noAgent}
+                onChange={(e) => setNoAgent(e.currentTarget.checked)}
+              />
+              agent 機構
+            </label>
+          </fieldset>
+          <fieldset class="dump-dialog-field" disabled={running}>
+            <legend>範囲</legend>
+            {RANGES.map((r) => (
+              <label key={r}>
+                <input
+                  type="radio"
+                  name="dump-range"
+                  value={r}
+                  checked={range === r}
+                  disabled={!ranges.includes(r)}
+                  onChange={() => setRange(r)}
+                />
+                {RANGE_LABELS[r]}
+              </label>
+            ))}
+          </fieldset>
+          <label class="dump-dialog-prompt">
+            <span>調整プロンプト</span>
+            <textarea
+              class="session-input-textarea"
+              placeholder="空なら dump だけを書き出す"
+              value={prompt}
+              readOnly={running}
+              onInput={(e) => setPrompt(e.currentTarget.value)}
+            />
+          </label>
+          <p class="dump-dialog-note">
+            {ranges.length === 1
+              ? "Timeline で項目を選ぶと、ここまで・ここからを選べます (その項目を含む)。"
+              : "ここまで・ここからは、選択中の項目を含みます。"}
+            調整プロンプトを書くと、書き出した dump
+            をモデルがその指示で書き直し、同じ置き場の別のファイルに書き出します。
+          </p>
+          <div class="dump-dialog-actions">
+            <button type="submit" class="session-input-send" disabled={running}>
+              {run.kind === "dumping"
+                ? "dump 出力中…"
+                : run.kind === "adjusting"
+                  ? "調整中…"
+                  : "実行"}
+            </button>
+          </div>
+        </form>
+        <DumpRunResult run={run} />
+      </div>
+    </ModalDialog>
+  );
+}
+
+function DumpRunResult({ run }: { run: DumpRun }) {
+  switch (run.kind) {
+    case "idle":
+    case "dumping":
+      return null;
+    case "dump_failed":
+      return (
+        <div class="status-op-result dump-dialog-result" data-tone="error">
+          <p class="status-op-result-title">dump に失敗しました</p>
+          <p>{run.msg}</p>
+        </div>
+      );
+    case "adjusting":
+      return (
+        <div class="status-op-result dump-dialog-result" data-tone="running">
+          <CopyablePath label="dump" path={run.dump.path} />
+          <p>調整中… モデルの実行には数分かかることがあります。</p>
+        </div>
+      );
+    case "done":
+      return (
+        <div class="status-op-result dump-dialog-result">
+          <CopyablePath label="dump" path={run.dump.path} />
+          {run.adjusted === null ? null : <CopyablePath label="調整後" path={run.adjusted} />}
+          <p>{`${run.dump.entries} 件を書き出しました。`}</p>
+        </div>
+      );
+    case "adjust_failed":
+      return (
+        <div class="status-op-result dump-dialog-result" data-tone="error">
+          <CopyablePath label="dump" path={run.dump.path} />
+          <p class="status-op-result-title">調整に失敗しました</p>
+          <p>{run.msg}</p>
+        </div>
+      );
+  }
 }

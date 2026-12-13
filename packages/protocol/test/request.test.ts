@@ -986,6 +986,14 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     ok: { op: "session_dump_file", sid: SID, since: "2026-10-09T00:00:00Z", no_thinking: true },
     bad: [{ op: "session_dump_file", sid: SID, no_agent: 1 }],
   },
+  session_dump_adjust: {
+    ok: { op: "session_dump_adjust", file: "a-20261213-120000.txt", prompt: "要約して" },
+    bad: [
+      { op: "session_dump_adjust", file: "a-20261213-120000.txt" },
+      { op: "session_dump_adjust", file: "a-20261213-120000.txt", prompt: "" },
+      { op: "session_dump_adjust", file: "", prompt: "要約して" },
+    ],
+  },
   agents: { ok: { op: "agents" }, bad: [] },
   transcript_subscribe: {
     ok: { op: "transcript_subscribe", sid: SID },

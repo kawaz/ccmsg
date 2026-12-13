@@ -7,7 +7,7 @@
 // - ccmsg のメッセージは、ユーザ発はバブル、peer 発は fold の中に出る
 // - system 発の行 (task-notification) と API エラーは、それと分かる形で出る
 // - 項目ごとの jsonl トグルで元の JSONL 行を出し、pretty で整形できる
-// - fork 地点の区切り線と、選択中の項目に対する dump の操作が出る
+// - fork 地点の区切り線と、☰ のメニューから開く dump のダイアログが出る
 // - 吹き出しの ☰ のメニューは、その吹き出しの ☰ を基準に開く (app.css の指定)
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h } from "preact";
@@ -65,15 +65,18 @@ function TimelineOf() {
   });
 }
 
-async function openWith(
+interface OpenOptions {
+  origin?: ForkOrigin;
+  position?: string;
+  /** byte offset of the first line (the page starts mid-file when > 0) */
+  start?: number;
+}
+
+/** openWith と同じく開き、要求を記録する ws も返す。 */
+async function openWithWs(
   lines: readonly string[],
-  options: {
-    origin?: ForkOrigin;
-    position?: string;
-    /** byte offset of the first line (the page starts mid-file when > 0) */
-    start?: number;
-  } = {},
-): Promise<HTMLElement> {
+  options: OpenOptions = {},
+): Promise<{ root: HTMLElement; ws: FakeTranscriptWs }> {
   const store = timelineStore(options.position === undefined ? {} : { position: options.position });
   const ws = new FakeTranscriptWs(store);
   ws.origin = options.origin ?? null;
@@ -81,7 +84,11 @@ async function openWith(
   const read = ws.reads.at(-1);
   if (read === undefined) throw new Error("expected the initial read");
   await read.answer(page(lines, options.start));
-  return root;
+  return { root, ws };
+}
+
+async function openWith(lines: readonly string[], options: OpenOptions = {}): Promise<HTMLElement> {
+  return (await openWithWs(lines, options)).root;
 }
 
 /** 閉じている fold group を全部開く (読み手が見出しを押すのと同じ)。 */
@@ -450,20 +457,150 @@ describe("Timeline renders each kind of row", () => {
     expect(text.indexOf("mine")).toBeGreaterThan(at);
   });
 
-  test("an assistant bubble's menu offers dump for the selected item", async () => {
-    // メニューは選択中の項目にだけ開く。URL の書き換えはこのテストでは store に
-    // 戻らないので、その項目を選んだ状態で開く。
-    const root = await openWith(
+  // 何を保証するか (DR-0081 §1・§2): ☰ のメニューには「チャットを dump」の
+  // 入口だけがあり、選ぶもの (除外・範囲・調整プロンプト) は押して開く
+  // ダイアログにある。メニューは選択中の項目にだけ開く。URL の書き換えは
+  // このテストでは store に戻らないので、その項目を選んだ状態で開く。
+  async function openDumpDialog(): Promise<{
+    root: HTMLElement;
+    ws: FakeTranscriptWs;
+    dialog: HTMLDialogElement;
+  }> {
+    const { root, ws } = await openWithWs(
       [
         jsonl(userContentRow("q", { uuid: uuidOf("u", 1) })),
         jsonl(assistantContentRow([textBlock("answer")], { uuid: uuidOf("a", 1) })),
       ],
       { position: uuidOf("a", 1) },
     );
-    const menu = root.querySelector(".tl-msg-menu-toggle");
-    await act(() => instanceOf(menu, HTMLElement, "bubble menu").click());
-    expect(root.querySelector(".tl-msg-menu")).not.toBeNull();
-    expect(root.textContent).toContain("この項目以降を dump");
+    const toggle = root.querySelector(".tl-msg-menu-toggle");
+    await act(() => instanceOf(toggle, HTMLElement, "bubble menu").click());
+    const menu = instanceOf(root.querySelector(".tl-msg-menu"), HTMLElement, "menu");
+    expect(menu.querySelectorAll("button").length).toBe(1);
+    expect(menu.querySelector("input")).toBeNull();
+    const entry = instanceOf(menu.querySelector("button"), HTMLButtonElement, "dump entry");
+    expect(entry.textContent).toBe("チャットを dump");
+    await act(() => entry.click());
+    expect(root.querySelector(".tl-msg-menu")).toBeNull();
+    const dialog = instanceOf(
+      root.querySelector("dialog.dump-dialog"),
+      HTMLDialogElement,
+      "dialog",
+    );
+    expect(dialog.open).toBe(true);
+    return { root, ws, dialog };
+  }
+
+  function choose(dialog: HTMLElement, selector: string): HTMLInputElement {
+    return instanceOf(dialog.querySelector(selector), HTMLInputElement, selector);
+  }
+
+  async function run(dialog: HTMLElement): Promise<void> {
+    const submit = instanceOf(dialog.querySelector("button[type=submit]"), HTMLElement, "実行");
+    expect(submit.textContent).toBe("実行");
+    await act(async () => {
+      submit.click();
+      await Promise.resolve();
+    });
+  }
+
+  test("an assistant bubble's menu opens the dump dialog with 除外, 範囲 and 調整プロンプト", async () => {
+    const { dialog } = await openDumpDialog();
+    expect(dialog.querySelector(".modal-dialog-title")?.textContent).toBe("チャットを dump");
+    const legends = [...dialog.querySelectorAll("legend")].map((l) => l.textContent);
+    expect(legends).toEqual(["除外", "範囲"]);
+    expect(dialog.querySelectorAll("input[type=checkbox]").length).toBe(2);
+    // 項目を選んでいるので 3 つとも選べ、既定はすべて。
+    const radios = [...dialog.querySelectorAll("input[type=radio]")].map((r) =>
+      instanceOf(r, HTMLInputElement, "range"),
+    );
+    expect(radios.map((r) => [r.value, r.checked, r.disabled])).toEqual([
+      ["all", true, false],
+      ["until", false, false],
+      ["since", false, false],
+    ]);
+    expect(dialog.querySelector("textarea")).not.toBeNull();
+  });
+
+  test("with the 調整プロンプト empty, 実行 writes only the dump and shows its path", async () => {
+    const { ws, dialog } = await openDumpDialog();
+    await act(() => choose(dialog, "input[value=until]").click());
+    await act(() => choose(dialog, "input[type=checkbox]").click());
+    await run(dialog);
+    expect(ws.dumpFiles).toEqual([{ sid: SID, until: uuidOf("a", 1), no_thinking: true }]);
+    expect(ws.dumpAdjusts).toEqual([]);
+    const paths = [...dialog.querySelectorAll(".dump-dialog-path code")].map((c) => c.textContent);
+    expect(paths).toEqual(["/d/dumps/dump-1.txt"]);
+    expect(dialog.querySelector(".dump-dialog-copy")?.textContent).toBe("コピー");
+  });
+
+  test("with a 調整プロンプト, 実行 adjusts the written dump and shows both paths", async () => {
+    const { ws, dialog } = await openDumpDialog();
+    await act(() => choose(dialog, "input[value=since]").click());
+    const textarea = instanceOf(dialog.querySelector("textarea"), HTMLTextAreaElement, "prompt");
+    await act(() => {
+      textarea.value = "要約して";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await run(dialog);
+    expect(ws.dumpFiles).toEqual([{ sid: SID, since: uuidOf("a", 1) }]);
+    expect(ws.dumpAdjusts).toEqual([{ file: "dump-1.txt", prompt: "要約して" }]);
+    const rows = [...dialog.querySelectorAll(".dump-dialog-path")].map((row) => [
+      row.querySelector(".dump-dialog-path-label")?.textContent,
+      row.querySelector("code")?.textContent,
+    ]);
+    expect(rows).toEqual([
+      ["dump", "/d/dumps/dump-1.txt"],
+      ["調整後", "/d/dumps/dump-adjusted.txt"],
+    ]);
+  });
+
+  // 何を保証するか: × で閉じると、dialog を close() してから、その要素が
+  // 走らせる閉じる transition の終わりを待って外す (消滅が見える)。transition
+  // が無ければ (prefers-reduced-motion 等) すぐ外す。happy-dom は CSS の
+  // transition を走らせないので、getAnimations の答えを差し替えて固定する。
+  test("closing the dump dialog waits for its closing transition before it goes", async () => {
+    const { root, dialog } = await openDumpDialog();
+    let finish: () => void = () => {};
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    Object.defineProperty(dialog, "getAnimations", { value: () => [{ finished }] });
+    const close = instanceOf(dialog.querySelector(".modal-dialog-close"), HTMLElement, "×");
+    await act(() => close.click());
+    expect(dialog.open).toBe(false);
+    expect(root.querySelector("dialog.dump-dialog")).toBe(dialog);
+    await act(async () => {
+      finish();
+      await finished;
+    });
+    expect(root.querySelector("dialog.dump-dialog")).toBeNull();
+  });
+
+  test("with no closing transition the dump dialog goes at once", async () => {
+    const { root, dialog } = await openDumpDialog();
+    const close = instanceOf(dialog.querySelector(".modal-dialog-close"), HTMLElement, "×");
+    await act(() => close.click());
+    expect(root.querySelector("dialog.dump-dialog")).toBeNull();
+  });
+
+  test("a failed adjustment keeps the dump's path and says why", async () => {
+    const { ws, dialog } = await openDumpDialog();
+    ws.dumpAdjustReply = {
+      ok: false,
+      error: { code: "dump_adjust_failed", msg: "claude -p exited 1: boom" },
+    };
+    const textarea = instanceOf(dialog.querySelector("textarea"), HTMLTextAreaElement, "prompt");
+    await act(() => {
+      textarea.value = "要約して";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await run(dialog);
+    const result = instanceOf(dialog.querySelector(".dump-dialog-result"), HTMLElement, "result");
+    expect(result.dataset.tone).toBe("error");
+    expect(result.querySelector("code")?.textContent).toBe("/d/dumps/dump-1.txt");
+    expect(result.textContent).toContain("調整に失敗しました");
+    expect(result.textContent).toContain("claude -p exited 1: boom");
   });
 
   // 何を保証するか: ☰ は吹き出しごとにあって同じ anchor の名前を持つので、

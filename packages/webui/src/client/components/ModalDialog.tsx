@@ -45,9 +45,29 @@ export function ModalDialog({
     if (dialog !== null && !dialog.open) dialog.showModal();
   }, []);
 
+  // Closing by its own controls (Escape, ×, 戻る) closes the element first and
+  // hands over to the caller once the closing transitions the element runs
+  // have finished, so a dialog whose CSS fades out (`.dump-dialog`) is seen
+  // to go. A dialog with none (the others, or any under
+  // prefers-reduced-motion) hands over at once, as unmounting it.
+  function requestClose(): void {
+    const dialog = ref.current;
+    if (dialog === null || !dialog.open) {
+      onClose();
+      return;
+    }
+    dialog.close();
+    const closing = dialog.getAnimations();
+    if (closing.length === 0) {
+      onClose();
+      return;
+    }
+    void Promise.allSettled(closing.map((a) => a.finished)).then(() => onClose());
+  }
+
   function onCancel(e: JSX.TargetedEvent<HTMLDialogElement, Event>): void {
     e.preventDefault();
-    if (closable) onClose();
+    if (closable) requestClose();
   }
 
   return (
@@ -58,7 +78,7 @@ export function ModalDialog({
       onCancel={onCancel}
     >
       <header class="modal-dialog-head">
-        <button type="button" class="modal-dialog-back" disabled={!closable} onClick={onClose}>
+        <button type="button" class="modal-dialog-back" disabled={!closable} onClick={requestClose}>
           ← 戻る
         </button>
         <h2 id={titleId} class="modal-dialog-title">
@@ -70,7 +90,7 @@ export function ModalDialog({
           aria-label="閉じる"
           title="閉じる (Esc)"
           disabled={!closable}
-          onClick={onClose}
+          onClick={requestClose}
         >
           ×
         </button>
