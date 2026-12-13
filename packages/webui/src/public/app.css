@@ -1236,6 +1236,38 @@ select.sidebar-globals-endpoint {
   cursor: pointer;
 }
 
+/* Show gones (GoneSessions.tsx, DR-0082 §6) は #session-list の兄弟で、行の幅と
+ * 横スクロール・パスの行の幅の基準 (100cqi) を #session-list と同じに持つ。 */
+#session-gone {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  container-type: inline-size;
+}
+
+/* Show gones (GoneSessions.tsx, DR-0082 §6): 開閉で中身の高さを 0 と auto の間で
+ * 補間する。見出しは中身の上にあり、開く時は下へ伸びるだけなので見出しは動かない。
+ * 時間はタイムラインの開閉と同じ 180ms ease-out。interpolate-size か
+ * ::details-content に対応しないブラウザと、動きを減らす設定では即時に切り替わる。 */
+@supports (interpolate-size: allow-keywords) and selector(::details-content) {
+  @media (prefers-reduced-motion: no-preference) {
+    .session-gone-fold {
+      interpolate-size: allow-keywords;
+    }
+
+    .session-gone-fold::details-content {
+      block-size: 0;
+      overflow: clip;
+      transition:
+        block-size 180ms ease-out,
+        content-visibility 180ms allow-discrete;
+    }
+
+    .session-gone-fold[open]::details-content {
+      block-size: auto;
+    }
+  }
+}
+
 /* 組 (owner の下の段、DR-0043 §10) は開閉しない。見出しは操作に見えない
  * 普通の行で、中のセッションの行は常に出る。中身は owner の fold の中身と
  * 同じ量だけ字下げする。セッションが 1 つだけの組の見出しはその行への

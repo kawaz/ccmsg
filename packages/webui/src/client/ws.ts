@@ -227,6 +227,9 @@ export interface WsHandle {
     dismissed: boolean,
   ): Promise<ReplyOf<"permit_dismiss">>;
   peers(): Promise<ReplyOf<"peers">>;
+  /** The sessions of the previous macOS login that are not here now
+   * (DR-0082): what the sidebar's Show gones lists, asked each time it opens. */
+  goneSessions(): Promise<ReplyOf<"gone_sessions">>;
   /** List a directory under a connected session's cwd (DR-0008 fs_list, "" / absent = root). */
   fsList(sid: string, path?: string): Promise<ReplyOf<"fs_list">>;
   /** Read a file under a connected session's cwd (DR-0008 fs_read). */
@@ -1449,6 +1452,7 @@ export function createWsClient(
     notificationList: (sid) => send({ op: "notification_list", sid }),
     bookmarkSet: (sid, uuid, on) => send({ op: "bookmark_set", sid, uuid, on }),
     bookmarkRows: (sid) => send({ op: "bookmark_rows", sid }),
+    goneSessions: () => send({ op: "gone_sessions" }),
     promptRows: (sid, since) =>
       send({ op: "prompt_rows", sid, ...(since !== undefined ? { since } : {}) }),
     permitRead: (ids) => send({ op: "permit_read", ids: [...ids] }),

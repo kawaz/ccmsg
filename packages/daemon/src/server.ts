@@ -254,6 +254,7 @@ import {
   setBookmark,
   type BookmarkStore,
 } from "./bookmarks.ts";
+import { goneSessions, SessionSaver } from "./gone-sessions.ts";
 import { createPromptRowsStore, promptRows, type PromptRowsStore } from "./prompt-rows.ts";
 import {
   applyProjectPermission,
@@ -737,6 +738,9 @@ export interface Daemon {
   /** The daemon's own macOS login and its latest read of the login the user
    * is logged in at now (login-identity.ts, DR-0074 §8, §9). */
   login: LoginWatch;
+  /** Saves the sessions the daemon knows as its own login's, for the
+   * `gone_sessions` of a later login (gone-sessions.ts, DR-0082). */
+  sessionSaver: SessionSaver;
   /** The claude_update running now, if any: a second one is refused rather
    * than started beside it. */
   claudeUpdateRunning: boolean;
@@ -1027,6 +1031,18 @@ export function createDaemon(host: DaemonHost): Daemon {
       loginOverrideOf(host.env) ?? ownLogin(),
       readUsersGuiAsid,
     ),
+    sessionSaver: new SessionSaver({
+      dir: paths.loginSessions,
+      // Read through the daemon: a test gives the daemon a login of its own.
+      login: () => ({ own: daemon.login.own, current: daemon.login.current }),
+      peers: () => currentPeers(daemon),
+      now: () => new Date(),
+      after: (ms, fire) => {
+        const timer = setTimeout(fire, ms);
+        return { cancel: () => clearTimeout(timer) };
+      },
+      log,
+    }),
     comments: new CommentStore({
       stateDir: paths.stateDir,
       now: () => new Date(),
@@ -3421,6 +3437,8 @@ function maybeBroadcastPeers(daemon: Daemon, activity: "now" | "batched" = "batc
   const changed = key !== daemon.peersSnapshot;
   const activityChanged = activityKey !== daemon.peersActivitySnapshot;
   if (!changed && !activityChanged) return;
+  // The rows moved: the sessions are saved once they settle (DR-0082 §1).
+  daemon.sessionSaver.note(daemon.sessions.keys());
   if (!changed && activity === "batched") {
     if (daemon.peersActivityPush === null && !daemon.shuttingDown) {
       daemon.peersActivityPush = daemon.afterActivityWindow(() => {
@@ -3509,6 +3527,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "notification_list",
   "bookmark_set",
   "bookmark_rows",
+  "gone_sessions",
   "prompt_rows",
   "permit_request",
   "comment_reply",
@@ -4954,6 +4973,25 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
         broadcastBookmarks(daemon);
       }
       send(conn, { ok: true });
+      return;
+    }
+
+    case "gone_sessions": {
+      // The webui's Show gones (DR-0082 §3), for the person only: read when
+      // asked, never pushed.
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'gone_sessions' requires user role");
+        return;
+      }
+      send(
+        conn,
+        await goneSessions(
+          daemon.paths.loginSessions,
+          daemon.login.own,
+          currentPeers(daemon),
+          daemon.log,
+        ),
+      );
       return;
     }
 
@@ -6882,6 +6920,7 @@ export async function shutdownDaemon(daemon: Daemon, reason?: string): Promise<v
   daemon.networkWatch?.stop();
   daemon.llmStatusRefresher?.stop();
   daemon.login.stop();
+  daemon.sessionSaver.stop();
   daemon.peerInjector.close();
   // The next daemon reads the state of the requests for permission at its
   // start, which comes once the lock is released below: the last change has

@@ -35,6 +35,7 @@ describe("resolvePaths (DR-0002 §1)", () => {
     // (DR-0063 §2, §4).
     expect(p.projectAutoMode).toBe("/c/project-auto-mode.json");
     expect(p.launchSettingsDir).toBe("/s/launch-settings");
+    expect(p.loginSessions).toBe("/s/login-sessions");
   });
 
   // Without explicit overrides, XDG base dirs are honored, appending the ccmsg namespace.

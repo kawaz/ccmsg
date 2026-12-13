@@ -68,6 +68,7 @@ import {
   UserscriptWriteRequestSchema,
 } from "./userscript.ts";
 import { BookmarkRowsRequestSchema, BookmarkSetRequestSchema } from "./bookmarks.ts";
+import { GoneSessionsRequestSchema } from "./gone-sessions.ts";
 import { PromptRowsRequestSchema } from "./prompt-rows.ts";
 import {
   AgentsRequestSchema,
@@ -177,6 +178,7 @@ const OP_REQUEST_SCHEMAS = [
   NotificationListRequestSchema,
   BookmarkSetRequestSchema,
   BookmarkRowsRequestSchema,
+  GoneSessionsRequestSchema,
   PromptRowsRequestSchema,
   PermitRequestRequestSchema,
   PermitReadRequestSchema,

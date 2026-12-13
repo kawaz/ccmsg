@@ -12,6 +12,8 @@
 //             bookmarks.json (the Timeline items the person bookmarked, DR-0058)
 //             launch-settings/<sha-256>.json (the settings a start or a btw
 //               is handed, DR-0063 §4)
+//             login-sessions/<bootsessionuuid>.<asid>.json (the sessions of
+//               each macOS login, DR-0082)
 //   config: ${CCMSG_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/ccmsg}
 //             config.ts / config.js / config.json
 //             allowed-origins.json
@@ -104,6 +106,9 @@ export interface Paths {
    * with, one `<launch id>/stdout|stderr` per launch, kept 7 days (DR-0018
    * §3.6). */
   launches: string;
+  /** `<stateDir>/login-sessions`: the sessions the daemon knew in each macOS
+   * login, one file per login, kept 90 days (DR-0082). */
+  loginSessions: string;
 }
 
 /** The environment variables resolvePaths reads, besides the home directory
@@ -170,6 +175,7 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): Paths {
     launches: path.join(stateDir, "launches"),
     projectAutoMode: path.join(configDir, "project-auto-mode.json"),
     launchSettingsDir: path.join(stateDir, "launch-settings"),
+    loginSessions: path.join(stateDir, "login-sessions"),
   };
 }
 

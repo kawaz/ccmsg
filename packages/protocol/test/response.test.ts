@@ -265,6 +265,28 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   ],
   say_read: [{ ok: true, ids: ["toolu_01"] }],
   bookmark_set: [{ ok: true }],
+  gone_sessions: [
+    { ok: true, sessions: [] },
+    {
+      ok: true,
+      saved_at: "2026-12-14T01:00:00.000Z",
+      sessions: [
+        {
+          sid: SID,
+          cwd: "/home/u/repos/github.com/o/r/main",
+          repo: "o/r",
+          ws: "main",
+          last_activity_at: "2026-12-14T00:59:00.000Z",
+          context_used: 0.53,
+          kind: "interactive",
+          status: "idle",
+          model: "claude-fable-5-2",
+          effort: "high",
+        },
+        { sid: SID, cwd: "/tmp/x", repo: null, ws: null },
+      ],
+    },
+  ],
   bookmark_rows: [
     { ok: true, sid: SID, rows: [] },
     {

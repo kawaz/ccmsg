@@ -107,6 +107,7 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     ok: { op: "bookmark_rows", sid: SID },
     bad: [{ op: "bookmark_rows" }, { op: "bookmark_rows", sid: "" }],
   },
+  gone_sessions: { ok: { op: "gone_sessions" }, bad: [] },
   prompt_rows: {
     ok: { op: "prompt_rows", sid: SID, since: "2026-11-22T01:00:00.000Z" },
     bad: [

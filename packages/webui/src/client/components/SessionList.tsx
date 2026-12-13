@@ -4,7 +4,6 @@ import type { AgentInfo, LlmRequestInfo, PeerInfo } from "@ccmsg/protocol";
 import { sessionHref, timelineHref } from "../locator.ts";
 import { NotificationBadges, NotificationCountBadges } from "./NotificationBadges.tsx";
 import { type NotificationCounts, rowBadgeKinds } from "../notification-badges.ts";
-import { pushNavigation } from "../navigation.ts";
 import { useApp } from "../context.ts";
 import { shallowEqual, useStoreState } from "../useStore.ts";
 import type { AppState } from "../store.ts";
@@ -17,7 +16,6 @@ import {
 } from "../session-status-view.ts";
 import {
   badgeLabel,
-  formatDuration,
   indexAgentsBySid,
   offlineAgentRows,
   sessionRowTitle,
@@ -60,64 +58,11 @@ import { Avatar } from "../avatar.tsx";
 import { CacheRing } from "./CacheRing.tsx";
 import { useCacheRing } from "../useCacheRing.ts";
 import { Fold } from "./Fold.tsx";
-import { useSharedNow } from "../useSharedNow.ts";
+import { SessionIdle, SessionModelEffort, selectSessionOnRowClick } from "./session-row-parts.tsx";
 import { StarMark } from "./StarMark.tsx";
 import { FilterField } from "./FilterField.tsx";
+import { GoneSessions } from "./GoneSessions.tsx";
 import { SESSION_SAVED_FILTERS } from "../saved-filters.ts";
-
-/** How often a row's idle time advances. */
-const IDLE_TICK_MS = 10_000;
-
-/** A row's idle time (since `since`, ISO). The only part of the list that
- * moves with the clock, so it alone renders on the tick: the rows, the tree
- * and its sums stay as they are until their data changes. Every row shares
- * one interval (useSharedNow), so they advance together in one render. */
-function SessionIdle({ since }: { since: string }) {
-  const now = useSharedNow(IDLE_TICK_MS);
-  return <span class="session-idle">{formatDuration(now - new Date(since).getTime())}</span>;
-}
-
-/** 行アイテム全体をセッション選択にする click ハンドラ。行の
- * 中で実際に文字があるのは 1 行目の `<a>` だけで、他の 3 行や行末の余白は
- * どれだけ広くても不感帯だった — 見た目が 1 個のカードなら、カードのどこを
- * 押しても選択になるのが読み手の期待。
- *
- * 素通しする (= 行選択を起こさない) のは 3 つ:
- * - **`a` / `button` / `input` などの上**: それぞれ自前の答えを持つ。1 行目の
- *   `<a>` は同じ遷移先なので二重発火を避けるだけだが、⭐ / ▶ ボタンは
- *   「選択」とは別の操作なので拾わせてはいけない。
- * - **修飾キー付き**: Shift/Cmd/Ctrl/Alt+click は「新しいウィンドウで」
- *   「新しいタブで」「選択を広げる」等のブラウザ側の意味を持つ。行の余白でそれを横取りしても行き先は用意できない。
- * - **テキスト選択が残っている時**: sid や path はマウスでなぞって読む対象
- *   (行の CSS で text カーソルを当てている)。ドラッグ選択の終わりにも click は飛ぶので、
- *   選択が生きている間は遷移させない。
- *
- * キーボード経路は 1 行目の `<a>` がそのまま担う (行に role="button" +
- * tabIndex を足すと、同じ行き先に tab stop が 2 つ並ぶだけになる)。 */
-function selectSessionOnRowClick(sid: string): (e: MouseEvent) => void {
-  return (e) => {
-    if (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (
-      e.target instanceof Element &&
-      e.target.closest("a, button, input, textarea, select, summary")
-    ) {
-      return;
-    }
-    if (window.getSelection()?.isCollapsed === false) return;
-    pushNavigation(sessionHref(sid));
-  };
-}
-
-/** sid の左に置く「今このセッションが何で走っているか」を `model/effort`
- * (`fable/low`) の 1 要素で出す。effort が報告されていない行は model だけで
- * `/` は付けない。値が立たない行では何も描かない — 詳細は
- * formatSessionModelEffort。 */
-function SessionModelEffort({ info }: { info: ModelEffortInfo | null }) {
-  if (!info) return null;
-  return (
-    <span class="session-model">{info.effort ? `${info.model}/${info.effort}` : info.model}</span>
-  );
-}
 
 /** One row of the Sessions list: stacked elements — `repo@ws` (with the avatar
  * and the 🔔🔐 badges inline at its head), the title, the first 8 characters
@@ -1019,6 +964,10 @@ export function SessionList({
           </SessionListFold>
         ) : null}
       </div>
+      {/* Below the list of the live sessions, above GLOBALS: the sessions of
+       * the previous login that are not here now, asked for when opened
+       * (DR-0082 §6). */}
+      <GoneSessions />
     </>
   );
 }
