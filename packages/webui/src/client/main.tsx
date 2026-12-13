@@ -16,11 +16,14 @@ import {
   serializeSessionBookmarks,
 } from "./utils.ts";
 import { readStorage, writeStorage } from "./storage.ts";
+import { watchModifiers } from "./modifier-attrs.ts";
 import { importUserscript, startUserscript } from "./userscript.ts";
 import {
   clearFilePathCacheForSid,
   configureFilePathExistenceCache,
 } from "./filepath-existence-cache.ts";
+
+watchModifiers();
 
 const store = createStore(initialState());
 const ws = createWsClient((action) => store.dispatch(action));

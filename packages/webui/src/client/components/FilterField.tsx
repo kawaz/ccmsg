@@ -11,6 +11,13 @@
 // of the ×, and nothing outside an input can be placed against the browser's
 // × (it is drawn inside the input, at a width each engine picks).
 //
+// A pill's × shows only where a pointer can hover, and then only while a
+// modifier is held or the × has the focus (app.css, DR-0043 §13). Where
+// nothing hovers (a phone) there is no ×: a long touch on the pill, which the
+// browser reports as `contextmenu`, asks (window.confirm) whether to take the
+// word off the list. The browser's own menu and text selection are kept away
+// by CSS alone (user-select, -webkit-touch-callout).
+//
 // The box's controls leave the input's focus where it is (compose-focus.ts),
 // so pressing one while typing does not put a phone's keyboard away. A press
 // from the keyboard on a control that goes away with it (the save pill, the
@@ -69,6 +76,13 @@ export function FilterField({
   // its word is empty or kept already.
   const saveTo = savedId !== null && canSaveFilter(saved, value) ? savedId : null;
   const current = savedFilterWord(value);
+
+  /** A long touch on a kept word (`contextmenu` where nothing hovers) asks
+   * before taking it off the list. */
+  const askRemove = (word: string) => {
+    if (!window.matchMedia("(hover: none)").matches || savedId === null) return;
+    if (window.confirm(`保存した語「${word}」を消しますか?`)) removeSavedFilter(savedId, word);
+  };
 
   /** After a press from the keyboard on a control that the press takes away,
    * the focus goes to the input. A press from a pointer has `detail` ≥ 1. */
@@ -140,6 +154,7 @@ export function FilterField({
                 aria-label={`${word} ${verb}`}
                 aria-current={word === current ? "true" : undefined}
                 onPointerDown={keepFocus}
+                onContextMenu={() => askRemove(word)}
                 // The word in the input already (the pill pressed a second
                 // time) takes it out again.
                 onClick={() => onChange(word === current ? "" : word)}

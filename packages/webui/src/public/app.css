@@ -1147,6 +1147,36 @@ select.sidebar-globals-endpoint {
   padding: 0 var(--space-4) 0 var(--space-3);
 }
 
+/* hover できない端末 (スマホ) には × を出さない。語は長押しで消す (FilterField)。
+ * 長押しでブラウザの呼び出しメニューや文字の選択が出ないようにする。 */
+@media (hover: none) {
+  .saved-filter-remove {
+    display: none;
+  }
+  .saved-filter-word {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* hover できる端末では、保存した語の × は modifier (:root の data-mod-*、
+ * DR-0043 §13) を押している間かフォーカスが当たっている間だけ出す。幅は
+ * 変えず (opacity)、隠れている間は押せない。Tab では届き、届いたら出る。 */
+@media (hover: hover) {
+  .saved-filter-remove {
+    opacity: 0;
+    pointer-events: none;
+  }
+  :root[data-mod-meta] .saved-filter-remove,
+  :root[data-mod-shift] .saved-filter-remove,
+  :root[data-mod-ctrl] .saved-filter-remove,
+  .saved-filter-remove:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .session-filter-empty {
   margin: 0;
   padding: var(--space-3) var(--space-8);

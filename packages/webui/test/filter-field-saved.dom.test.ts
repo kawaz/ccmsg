@@ -10,6 +10,8 @@
 //   - SESSIONS と Files で一覧を分離し、Files 側は全セッション共通とする
 //   - 入力欄フォーカス中の mousedown でフォーカスを奪わず、キーボード操作で消えるボタン (save・×)
 //     実行後は入力欄へフォーカスを戻す
+//   - hover できない端末では語ボタンの長押し (contextmenu) で確認を出し、承諾なら語を消す。
+//     拒否、または hover できる端末の右クリックでは消さない
 //   - アクセシビリティ: 語ボタンと × ボタンを分離し、それぞれ意図が伝わる名前を持つ
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
@@ -327,6 +329,72 @@ for (const side of [
       expect(savedWords(root, side.box)).toEqual(["one", "three"]);
       expect(side.stored()).toEqual(["one", "three"]);
       expect(input(root, side.box).value).toBe("typed");
+    });
+
+    describe("a long touch on a kept word (contextmenu where nothing hovers)", () => {
+      const keepTwo = async () => {
+        const root = await side.mount();
+        for (const word of ["one", "two"]) {
+          await type(root, side.box, word);
+          await keyDown(root, side.box, { key: "Enter", metaKey: true });
+        }
+        await type(root, side.box, "typed");
+        return root;
+      };
+      const wordPill = (r: HTMLElement, word: string): HTMLButtonElement => {
+        const found = [
+          ...r.querySelectorAll<HTMLButtonElement>(`${side.box} .saved-filter-word`),
+        ].find((b) => b.title === word);
+        return defined(found, `the pill of ${word}`);
+      };
+      const longTouch = async (el: HTMLElement) => {
+        await act(() => {
+          el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        });
+      };
+      let asked: string[] = [];
+      let answer = true;
+      let hover = false;
+      let restores: (() => void)[] = [];
+      beforeEach(() => {
+        asked = [];
+        answer = true;
+        hover = false;
+        restores = [
+          stubGlobal("confirm", (message: string) => {
+            asked.push(message);
+            return answer;
+          }),
+          stubGlobal("matchMedia", (query: string) => ({
+            matches: query === "(hover: none)" && !hover,
+          })),
+        ];
+      });
+      afterEach(() => restores.forEach((restore) => restore()));
+
+      test("asks what it removes and, once accepted, takes the word off the list", async () => {
+        const root = await keepTwo();
+        await longTouch(wordPill(root, "two"));
+        expect(asked).toEqual(["保存した語「two」を消しますか?"]);
+        expect(savedWords(root, side.box)).toEqual(["one"]);
+        expect(input(root, side.box).value).toBe("typed");
+      });
+
+      test("keeps the word when refused", async () => {
+        answer = false;
+        const root = await keepTwo();
+        await longTouch(wordPill(root, "two"));
+        expect(asked).toHaveLength(1);
+        expect(savedWords(root, side.box)).toEqual(["one", "two"]);
+      });
+
+      test("where a pointer hovers (a right click) it asks nothing", async () => {
+        hover = true;
+        const root = await keepTwo();
+        await longTouch(wordPill(root, "two"));
+        expect(asked).toEqual([]);
+        expect(savedWords(root, side.box)).toEqual(["one", "two"]);
+      });
     });
 
     test("the kept words come back after the page is made again, in their order", async () => {
