@@ -2,6 +2,15 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.543.0 <a id="v0.543.0"></a>
+
+2026-12-14
+
+- dump の調整の `claude -p` は transcript を残さない (`--no-session-persistence`、DR-0081)
+- daemon がログインごとにセッションの一覧を保存し、サイドバーの SESSIONS の下の「Show gones」で、前のログインに居て今は居ないセッションを見られる。開いた時に取得し、各行はそのセッションの画面へのリンク (DR-0082)
+- 保存した絞り込みの語の × を普段は隠し、Cmd / Shift / Ctrl を押している間 (または × にフォーカスがある間) だけ出す。スマホでは語を長押しすると確認を出して消す (DR-0043 §9)
+- 押している modifier を `:root` の `data-mod-meta` / `data-mod-shift` / `data-mod-ctrl` で示す。部品は CSS だけで出し分けを書ける (DR-0043 §13)
+
 ## v0.542.0 <a id="v0.542.0"></a>
 
 2026-12-14
