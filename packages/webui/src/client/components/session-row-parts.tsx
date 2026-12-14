@@ -6,6 +6,7 @@ import { pushNavigation } from "../navigation.ts";
 import type { ModelEffortInfo } from "../session-status-view.ts";
 import { useSharedNow } from "../useSharedNow.ts";
 import { formatDuration } from "../utils.ts";
+import { clickKind } from "../click-kind.ts";
 
 /** How often a row's idle time advances. */
 const IDLE_TICK_MS = 10_000;
@@ -39,13 +40,7 @@ export function SessionIdle({ since }: { since: string }) {
 export function selectSessionOnRowClick(sid: string): (e: MouseEvent) => void {
   return (e) => {
     if (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (
-      e.target instanceof Element &&
-      e.target.closest("a, button, input, textarea, select, summary")
-    ) {
-      return;
-    }
-    if (window.getSelection()?.isCollapsed === false) return;
+    if (clickKind(e) !== "area") return;
     pushNavigation(sessionHref(sid));
   };
 }

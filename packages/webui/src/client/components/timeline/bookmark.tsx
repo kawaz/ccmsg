@@ -12,6 +12,7 @@ import { threadPressKey } from "../../comment-view.ts";
 import { TimelineCommentsContext } from "./comment-context.ts";
 import type { FoldSubject } from "../../item-fold.ts";
 import { useItemFold } from "./ItemFolded.tsx";
+import { clickKind } from "../../click-kind.ts";
 
 /** What an item carries of its place in the 💬 filter (DR-0062 §13): its
  * place in the list as `--thread-order` (the filter's CSS `order`), the line
@@ -81,20 +82,12 @@ export function BookmarkStar({ uuid }: { uuid: string | undefined }) {
   );
 }
 
-/** Whether a click landed on something that acts on its own (a link, a
- * button, a field, a fold's summary), not on the item. */
-export function clickIsOnControl(event: MouseEvent): boolean {
-  const { target } = event;
-  if (!(target instanceof Element)) return true;
-  return target.closest("a, button, input, textarea, select, summary") !== null;
-}
-
 /** A press of an item of the 💬 filter on a person's comment (DR-0062 §13):
  * it selects that comment (`place.selects`), which opens its thread (the agent's side shown), and on the first comment of a thread
  * open, closes it (threadPressKey). The item pressed keeps its place on the
  * screen (TimelineComments.press). Null where a press does neither: another
- * filter, the agent's side, a FAB's draft. A press that makes or leaves a text
- * choice is the choice's.
+ * filter, the agent's side, a FAB's draft. Called for a press of the item
+ * (click-kind.ts's `area`).
  *
  * Design rationale: the press on the whole item is for a pointer only, beside
  * the real control: the keyboard and assistive technology reach the same
@@ -112,8 +105,6 @@ export function useThreadPress(
   const cid = place?.selects;
   if (filter !== "comment" || comments === null || cid === undefined) return null;
   return (item) => {
-    const choice = document.getSelection();
-    if (choice !== null && !choice.isCollapsed) return;
     comments.press(threadPressKey(comments.records, comments.selected, cid), item);
   };
 }
@@ -185,11 +176,13 @@ export function MergedItem({
       {...threadPlaceAttributes(place)}
       {...folding.attrs}
       onClick={(event) => {
-        const onControl = clickIsOnControl(event);
+        const kind = clickKind(event);
         // A press of a folded item's bubble opens it, and of one opened from
         // its line folds it back (DR-0062 P37).
-        if (folding.press?.(event, onControl) === true) return;
-        if (onControl) return;
+        if (folding.press?.(event, kind) === true) return;
+        // A control's press is its own, and a click that ends a text choice
+        // is the choice's.
+        if (kind !== "area") return;
         // Under the 💬 filter a person's comment opens or closes its thread;
         // an open thread's items are not clamped (DR-0062 §13).
         if (pressThread !== null) {

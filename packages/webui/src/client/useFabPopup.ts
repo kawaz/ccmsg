@@ -5,6 +5,7 @@
 // `useDismissOnOutsidePointer` (pointerdown/up + 移動量閾値) とはイベントモデルが異なる
 // (こちらは click 単発判定) ため統合しない。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { clickKind } from "./click-kind.ts";
 
 export interface FabPopup {
   open: boolean;
@@ -109,11 +110,8 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
       const panel = panelRef.current;
       if (!panel || !(e.target instanceof Node)) return;
       if (panel.contains(e.target)) return;
+      if (clickKind(e) === "choice") return;
       const on = e.target instanceof Element ? e.target : e.target.parentElement;
-      if (on?.closest("a, button, input, textarea, select, summary") === null) {
-        const chosen = document.getSelection();
-        if (chosen !== null && !chosen.isCollapsed) return;
-      }
       const opener = on?.closest("[aria-controls]") ?? null;
       if (panel.id !== "" && opener?.getAttribute("aria-controls") === panel.id) return;
       closePanel();

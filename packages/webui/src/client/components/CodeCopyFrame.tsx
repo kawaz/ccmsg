@@ -5,6 +5,7 @@
 import type { ComponentChildren, TargetedMouseEvent } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { useClipboardCopy } from "./CopyButton.tsx";
+import { clickKind } from "../click-kind.ts";
 
 /**
  * `children` (コード 1 つ: pre、inline code、inline code を包んだリンク) を
@@ -100,10 +101,8 @@ function useTapReveal(): {
   }, [shown]);
 
   const onClick = (e: TargetedMouseEvent<Element>) => {
-    const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
-    if (link !== null && e.currentTarget.contains(link)) return;
-    const selection = document.getSelection();
-    setShown(selection === null || selection.isCollapsed);
+    const kind = clickKind(e);
+    if (kind !== "control") setShown(kind === "area");
   };
 
   return { shown, frameRef, onClick, reveal: () => setShown(true) };

@@ -40,6 +40,7 @@ TL 上で後から戻りたい項目に印を付け、どの端末・タブか�
 - **対象**: TL の URL 位置 (`/s/<sid>/timeline/<uuid>`) になり得る uuid 付き行すべて (`ItemRawToggle` が `data-timeline-uuid` を持つ境界行および fold 内部行の両方、kawaz 2026-11-20)。URL 文法 ([webui-url-grammar](../design/webui-url-grammar.md)) は既存のレコード uuid 規則のまま変更しない
 - **fold 内部行への着地**: 対象行が閉じた fold 内にある場合は囲む fold を開き (`openFoldsAt`、画面内検索と同経路)、さらに行内最外側の `<details>` (tool 中身・thinking 等) も開いて着地する。選択中の fold 行は境界吹き出しと同色の枠で示す。`useFoldOpen` の購読は同 commit の着地を取りこぼさないよう layout effect で張る
 - **fold 内部行のクリック**: 境界項目と同じく、非フィルタ時は位置選択・解除、フィルタ時は移動 (§6) を行う (`TimelinePositionContext` で集約し memo 行の再描画を最小化)
+- **項目のクリックから除くもの**: 項目の中のリンク・ボタン・入力欄・summary の上の click と、文字を選び終えた click (選択範囲が残っている) は、位置の選択・解除にもフィルタ中の移動・全文展開にも数えない。判定は `click-kind.ts` の `clickKind` で、入力パネルを外側の click で閉じる判定・サイドバーのセッションの行・markdown の見出しの開閉・コードのコピーボタンと同じ 1 つの一覧と判定を使う
 - **`seek=true` クエリ** (kawaz 2026-11-20): 対象 uuid が現在窓に無い時、行が入るまで過去分を 1 ページずつ読み込み (`loadOlderUntil`) 着地させるオプション (値は `true` のみ、`head` には付けない)。`seek=true` 無し時は誤入力 uuid での全件走査を防ぐため従来どおり `head` へ戻す。フィルタ項目クリック (§6) や「↑前 | 次↓」(§3) の遷移 URL には `seek=true` を付与し、リロードや別窓でも同じ行へ着地できる。先頭まで見つからなければ末尾へ戻し `tl-say-error` に未発見メッセージを出す (読んだ過去分は窓に残る)。通常の選択・解除遷移では `seek` を引き継がない
 - **押下無効の ☆**: uuid を持たない項目 (`broken` 行、worker `say`、窓外合流の `say`/`permit`) および agent TL の全項目 (位置は持つがブックマークは持たせない、[DR-0073](./DR-0073-agent-timeline-links-and-scroll.md) §8。`title` は「エージェントの TL の項目はブックマークできない」) では ☆ を `disabled` (hover 時 `opacity: 0.35`、タッチ 0.25、通常カーソル、`title` で理由明示) とする
 - **⭐ フィルタでの fold 内ブックマーク**: fold が隠れているため、窓外ブックマークと同様に `listed-bookmarks.ts` (`bookmarkedFoldRows`) が `LineView` の `bare` 形式で直接描く。daemon の `bookmark_rows` も uuid を持つ全行種別を返す
@@ -79,7 +80,7 @@ TL 上で後から戻りたい項目に印を付け、どの端末・タブか�
 
 ### 6. フィルタ項目クリックによる TL 移動 (🔔 / 🔐 / ⭐ / 👤 共通)
 
-- フィルタ中に項目 (ボタン・リンク・入力・summary 以外、`.tl-lines[data-filter] > .tl-item[data-activatable]` に `cursor: pointer`) をクリックすると、フィルタを解除し `/s/<sid>/timeline/<uuid>?seek=true` へ replace 遷移してツールバー直下へ短い smooth で着地する (`landOn`、DR-0056)
+- フィルタ中に項目 (リンク・ボタン・入力欄・summary 以外、`.tl-lines[data-filter] > .tl-item[data-activatable]` に `cursor: pointer`) をクリックすると、フィルタを解除し `/s/<sid>/timeline/<uuid>?seek=true` へ replace 遷移してツールバー直下へ短い smooth で着地する (`landOn`、DR-0056)
 - 窓内項目は即移動、窓外項目は行が窓に入るまで `loadOlderUntil` で 1 ページずつ読み込んでから移動する (読込中は `aria-busy` + `cursor: progress` で再クリック抑止、途中キャンセルなし、別画面へ移っていたら中止)。worker `say` は親 transcript に行が無いため無反応
 - 非フィルタ時のクリックは従来どおり位置選択・解除とする (kawaz 裁定)。フィルタ中は選択ではなく移動となり、フィルタ入場前の選択位置はバッジ解除・「TL に戻る」で維持される (DR-0050 §6)
 - 許可依頼バブル末尾の個別「TL に移動」ボタン (`.permit-jump`) を削除し、「既読」と「まとめて許可」のみ残す

@@ -14,18 +14,13 @@ import { CopyablePreText } from "../CodeCopyFrame.tsx";
 import { ItemRawContext, TimelineFilterContext, TimelinePositionContext } from "./context.ts";
 import { useFilterClamp } from "./useFilterClamp.ts";
 import type { TimelineFilter } from "../../locator.ts";
-import {
-  BookmarkStar,
-  clickIsOnControl,
-  threadPlaceAttributes,
-  useBookmarked,
-  useThreadPress,
-} from "./bookmark.tsx";
+import { BookmarkStar, threadPlaceAttributes, useBookmarked, useThreadPress } from "./bookmark.tsx";
 import type { ThreadPlace } from "../../comment-threads.ts";
 import { PromptSteps, type PromptStepTargets } from "./PromptSteps.tsx";
 import { CommentMark, CommentTargetScope, type CommentTarget } from "./comments.tsx";
 import type { FoldSubject } from "../../item-fold.ts";
 import { useItemFold } from "./ItemFolded.tsx";
+import { clickKind } from "../../click-kind.ts";
 
 /** raw / pretty の切替タブ。raw 展開のすぐ上に出す (全体 raw ビューの先頭、
  * 項目トグルなら展開した行の直前)。設定は raw-view-mode.ts のグローバル store
@@ -173,7 +168,8 @@ export function ItemRawToggle({
         (filter === "bookmark" && bookmarked) ||
         (filter === "search" && searchHit)),
   );
-  // A click on the item (not on a control in it) selects its position, or
+  // A press of the item (not on a control in it, not the end of a text
+  // choice) selects its position, or
   // under a filter moves to it (Timeline's onSelectPosition). An item whose
   // body the filter clamps is opened by it instead (DR-0058 §6).
   // Under the 💬 filter a person's comment opens or closes its thread
@@ -181,11 +177,13 @@ export function ItemRawToggle({
   // (DR-0062 §13).
   const pressThread = useThreadPress(place);
   const onClick = (event: TargetedMouseEvent<HTMLDivElement>) => {
-    const onControl = clickIsOnControl(event);
+    const kind = clickKind(event);
     // A press of a folded item's bubble opens it, and of one opened from its
     // line folds it back: neither is a press for its position (DR-0062 P37).
-    if (folding.press?.(event, onControl) === true) return;
-    if (onControl) return;
+    if (folding.press?.(event, kind) === true) return;
+    // A control's press is its own, and a click that ends a text choice is
+    // the choice's (a comment on a range starts from it): neither selects.
+    if (kind !== "area") return;
     if (pressThread !== null) {
       pressThread(event.currentTarget);
       return;

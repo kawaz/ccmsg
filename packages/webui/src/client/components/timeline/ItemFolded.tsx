@@ -13,6 +13,7 @@ import { itemFoldOf, type FoldSubject, type ItemFold } from "../../item-fold.ts"
 import type { TimelineFilter } from "../../locator.ts";
 import type { ScrollHold } from "../../useScrollHold.ts";
 import { FoldOpenContext, TimelineFilterContext, TimelineScrollHoldContext } from "./context.ts";
+import type { ClickKind } from "../../click-kind.ts";
 
 /** How the item moves between its line and its whole bubble: `open` grows
  * from its line, `close` shrinks to it (a press of it, or its thread resolved
@@ -37,13 +38,13 @@ export interface ItemFolding {
   control: JSX.Element | null;
   /** What a click on the item does first, where it folds in this view (not
    * under a filter). Where it is folded or opened from its line, a click on
-   * its bubble that is not on a control (`onControl`) nor ends a choice of
-   * its text opens it or folds it back, and is taken (true); any other is
+   * its bubble that is not on a control nor ends a choice of its text
+   * (click-kind.ts's `area`) opens it or folds it back, and is taken (true); any other is
    * left to the item (false). Either press, and one of the controls that fold
    * or unfold it (FOLDING_CONTROLS), keeps the item where it is on the screen
    * while its height changes (P37). Null where it does not fold in this
    * view. */
-  press: ((event: MouseEvent, onControl: boolean) => boolean) | null;
+  press: ((event: MouseEvent, kind: ClickKind) => boolean) | null;
 }
 
 const NOT_FOLDING: ItemFolding = { attrs: {}, control: null, press: null };
@@ -148,11 +149,11 @@ export function useItemFold(subject: FoldSubject | undefined): ItemFolding {
     setSeen((before) => ({ ...before, motion: open ? "open" : "close" }));
     store.set(key, open);
   };
-  const press = (event: MouseEvent, onControl: boolean) => {
+  const press = (event: MouseEvent, kind: ClickKind) => {
     const item = event.currentTarget;
     const { target } = event;
     if (!(item instanceof HTMLElement) || !onOwnBubble(item, target)) return false;
-    if (onControl) {
+    if (kind === "control") {
       if (target instanceof Element && target.closest(FOLDING_CONTROLS) !== null) {
         if (scrollHold !== null) holdPressed(scrollHold, item, event.clientY);
       }
@@ -161,8 +162,7 @@ export function useItemFold(subject: FoldSubject | undefined): ItemFolding {
     if (state !== "folded") return false;
     // A click that ends a choice of its text is the choice's (a comment on a
     // range starts from it).
-    const choice = document.getSelection();
-    if (choice !== null && !choice.isCollapsed) return false;
+    if (kind === "choice") return false;
     if (scrollHold !== null) holdPressed(scrollHold, item, event.clientY);
     turn(item, folded);
     return true;

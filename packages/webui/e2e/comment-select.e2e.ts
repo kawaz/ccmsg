@@ -295,6 +295,26 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
+    // The click that ends a drag choosing text in an item is the choice's: it
+    // does not select the item's position, as a press of the item does
+    // (click-kind.ts).
+    test(
+      "a drag choosing text in an item leaves the position as it was; a press of the item selects it",
+      async () => {
+        await open();
+        const path = () => page.evaluate(() => location.pathname);
+        const head = await path();
+        expect(await drag(page, RESPONSE, 60)).not.toBe("");
+        expect(await path()).toBe(head);
+        await page.locator(`${RESPONSE} .quotable p`).first().click();
+        await page.waitForFunction((head) => location.pathname !== head, head);
+        const selected = await path();
+        expect(await drag(page, RESPONSE, 60)).not.toBe("");
+        expect(await path()).toBe(selected);
+      },
+      E2E_TIMEOUT_MS,
+    );
+
     // A bubble's 返信 pressed while text is chosen in that bubble (DR-0062 §3)
     // writes on the quote, as the FAB's 💬 does: the head says the text
     // chosen, it is painted as written on, the bubble is not marked, and

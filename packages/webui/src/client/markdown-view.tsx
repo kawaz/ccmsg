@@ -56,6 +56,7 @@ import { findProsePaths, type ParsedFilePathRef } from "./filepath-ref.ts";
 import { FoldOpenStore } from "./fold-open-store.ts";
 import { useKeyedValue } from "./useKeyedState.ts";
 import { scrollBehaviorFor } from "./scroll-motion.ts";
+import { clickKind } from "./click-kind.ts";
 
 /** `location.origin`, or `null` where there is no `location` (unit tests
  * render `renderMarkdownAst` outside a DOM). Kept as a tiny wrapper rather
@@ -437,11 +438,7 @@ function MarkdownSectionShell({
           // turned the section), a link, a button (an inline code's copy). A
           // click that ends a drag choosing the heading's text is the choice,
           // not a press.
-          const target = event.target;
-          if (!(target instanceof Element)) return;
-          if (target.closest("a[href], button") !== null) return;
-          if (document.getSelection()?.isCollapsed === false) return;
-          toggle();
+          if (clickKind(event) === "area") toggle();
         }}
       >
         <span class="md-sec-caret-wrap">
