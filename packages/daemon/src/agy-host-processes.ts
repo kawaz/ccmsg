@@ -16,6 +16,7 @@
 // conversation that goes on, and after a start's init. A process whose pid is
 // not there at all is answered without a `ps` (signal 0).
 import { errorText } from "@ccmsg/protocol/parse";
+import { LSTART_LENGTH, parseLstart } from "./process-start.ts";
 import type {
   AgyListedProcess,
   AgyProcessIdentity,
@@ -33,12 +34,12 @@ export interface PsRow extends AgyListedProcess {
   pgid: number;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /** `  pid  pgid Mon Dec  7 20:33:56 2026     command…`: lstart in the C
- * locale (`%a %b %e %T %Y`), on macOS and on Linux's procps alike. */
-const PS_LINE =
-  /^\s*(\d+)\s+(\d+)\s+[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+(\S.*)$/u;
+ * locale (parseLstart). */
+const PS_LINE = new RegExp(
+  `^\\s*(\\d+)\\s+(\\d+)\\s+(.{${String(LSTART_LENGTH)}})\\s+(\\S.*)$`,
+  "u",
+);
 
 /** One line of the list, or undefined when it is not one. The start time is
  * in UTC, which `ps` is run in, and is kept as an ISO string to the
@@ -46,17 +47,13 @@ const PS_LINE =
 export function parsePsLine(line: string): PsRow | undefined {
   const m = PS_LINE.exec(line);
   if (m === null) return undefined;
-  const [, pid, pgid, mon, day, hh, mm, ss, year, command] = m;
-  const month = MONTHS.indexOf(mon ?? "");
-  if (month < 0 || command === undefined) return undefined;
-  const started = new Date(
-    Date.UTC(Number(year), month, Number(day), Number(hh), Number(mm), Number(ss)),
-  );
-  if (Number.isNaN(started.getTime())) return undefined;
+  const [, pid, pgid, lstart, command] = m;
+  const started = parseLstart(lstart ?? "");
+  if (started === undefined || command === undefined) return undefined;
   return {
     pid: Number(pid),
     pgid: Number(pgid),
-    startedAt: started.toISOString(),
+    startedAt: new Date(started).toISOString(),
     command,
   };
 }

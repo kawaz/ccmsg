@@ -102,6 +102,17 @@ function writeRows(
   }
 }
 
+/** The start time of process `pid` as Claude Code writes it into the
+ * record (`procStart`): ps's lstart in the C locale and UTC. */
+function lstartOf(pid: number): string {
+  const ps = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+  });
+  const text = ps.stdout.toString().trim();
+  if (text === "") throw new Error(`no start time for pid ${String(pid)}`);
+  return text;
+}
+
 /** For rows that each name their pid. */
 function namedPid(sid: string): number {
   throw new Error(`the row of ${sid} names no pid`);
@@ -552,6 +563,33 @@ describe("session registry derived from the agents rows (DR-0034)", () => {
       setRows(dirA, [row("sA", cwd), row("sB", cwd)]);
       await u.readEventUntil("peers", (e) => hasPeer("sA")(e) && hasPeer("sB")(e));
       setRows(dirA, [row("sB", cwd)]);
+      const { ev } = await u.readEventUntil("peers", lacksPeer("sA"));
+      expect(ev.peers.map((p) => p.sid)).toEqual(["sB"]);
+    });
+  });
+
+  // A process that ended without removing its record, whose pid another
+  // process got since: the record's procStart is not the start time ps lists
+  // for the pid.
+  test("procStart が pid のプロセスの起動時刻と合う行は peers に載り、合わなくなれば消え、初めから合わない行は載らない", async () => {
+    await withRegistryFixture(async ({ ctx, dirA, setRows, cwd }) => {
+      const u = await watcher(ctx);
+      const pidA = livePid();
+      const pidB = livePid();
+      const pidC = livePid();
+      const started = lstartOf(pidA);
+      setRows(dirA, [
+        row("sA", cwd, { pid: pidA, procStart: started }),
+        row("sB", cwd, { pid: pidB, procStart: lstartOf(pidB) }),
+        row("sC", cwd, { pid: pidC, procStart: "Sat Dec 12 09:17:56 2026" }),
+      ]);
+      const listed = await u.readEventUntil("peers", (e) => hasPeer("sA")(e) && hasPeer("sB")(e));
+      expect(listed.ev.peers.map((p) => p.sid).sort()).toEqual(["sA", "sB"]);
+      setRows(dirA, [
+        row("sA", cwd, { pid: pidA, procStart: "Sat Dec 12 09:17:56 2026" }),
+        row("sB", cwd, { pid: pidB, procStart: lstartOf(pidB) }),
+        row("sC", cwd, { pid: pidC, procStart: "Sat Dec 12 09:17:56 2026" }),
+      ]);
       const { ev } = await u.readEventUntil("peers", lacksPeer("sA"));
       expect(ev.peers.map((p) => p.sid)).toEqual(["sB"]);
     });

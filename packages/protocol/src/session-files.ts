@@ -26,6 +26,14 @@ export const ClaudeSessionFileSchema = v.looseObject({
   kind: v.optional(v.string()),
   /** When the process started, epoch ms. */
   startedAt: v.optional(v.number()),
+  /** When the OS started the process, as `ps -o lstart=` gives it in the C
+   * locale and UTC, e.g. "Sat Dec 12 09:17:56 2026": equal, to the second, to
+   * what `ps` run so lists for the pid while the process runs (every file of
+   * two config dirs observed 2026-12-14, Claude Code 2.1.346), and so what
+   * tells the process from another that got the pid after it ended.
+   * `startedAt` is Claude Code's own clock read once it runs, 0.3 to 1.9 s
+   * past this on the same files. */
+  procStart: v.optional(v.string()),
   /** The Claude Code version the process runs, e.g. "2.1.310" (on every file
    * of two config dirs observed 2026-10-25). Per process: a resume in a new
    * process writes the version that process runs. */

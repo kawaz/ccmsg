@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { perTestLivePid } from "../../testkit/src/live-pid.ts";
+import { parseLstart, readStartTimes } from "../src/process-start.ts";
 import { liveRuns, readSessionsDir } from "../src/session-runs.ts";
 
 const A = "aaaaaaaa-2222-4333-8444-555555555555";
@@ -121,5 +122,110 @@ describe("readSessionsDir", () => {
     const read = await readSessionsDir(c1, () => true);
     expect(read.live).toEqual([]);
     expect(read.unread).toHaveLength(1);
+  });
+});
+
+// A process can end without removing its record, and its pid can then be
+// given to another process: the record is told from that one by the start
+// time Claude Code wrote (`procStart`, ps's lstart in UTC) not being the
+// start time ps lists for the pid now.
+describe("readSessionsDir: the process under the pid is the one recorded", () => {
+  const STARTED = "Sat Dec 12 09:17:56 2026";
+  const STARTED_MS = Date.UTC(2026, 11, 12, 9, 17, 56);
+  const LATER_MS = Date.UTC(2026, 11, 13, 10, 0, 5);
+
+  function dirWith(records: readonly Record<string, unknown>[]): string {
+    const c1 = tempDir("sr-cfg-");
+    fs.mkdirSync(path.join(c1, "sessions"));
+    for (const r of records) {
+      fs.writeFileSync(path.join(c1, "sessions", `${String(r.pid)}.json`), JSON.stringify(r));
+    }
+    return c1;
+  }
+  const allAlive = () => true;
+  const progress = () => ({ listed: undefined, read: 0 });
+
+  test("a record whose procStart is the pid's start time is kept, one whose is not is left out, in one look at the start times", async () => {
+    const c1 = dirWith([
+      { pid: 101, sessionId: A, procStart: STARTED },
+      { pid: 102, sessionId: B, procStart: STARTED },
+    ]);
+    const asked: (readonly number[])[] = [];
+    const read = await readSessionsDir(c1, allAlive, progress(), async (pids) => {
+      asked.push([...pids].sort((a, b) => a - b));
+      return new Map([
+        [101, STARTED_MS],
+        [102, LATER_MS],
+      ]);
+    });
+    expect(read).toEqual({ live: [{ pid: 101, sessionId: A, procStart: STARTED }] });
+    expect(asked).toEqual([[101, 102]]);
+  });
+
+  test("a record whose pid ps no longer lists is left out", async () => {
+    const c1 = dirWith([{ pid: 101, sessionId: A, procStart: STARTED }]);
+    const read = await readSessionsDir(c1, allAlive, progress(), async () => new Map());
+    expect(read).toEqual({ live: [] });
+  });
+
+  test("when the start times cannot be read, every record is kept", async () => {
+    const c1 = dirWith([{ pid: 101, sessionId: A, procStart: STARTED }]);
+    const read = await readSessionsDir(c1, allAlive, progress(), async () => undefined);
+    expect(read).toEqual({ live: [{ pid: 101, sessionId: A, procStart: STARTED }] });
+  });
+
+  test("a record without a procStart, or with one that is no start time, is kept, and no start time is read for it alone", async () => {
+    const c1 = dirWith([
+      { pid: 101, sessionId: A },
+      { pid: 102, sessionId: B, procStart: "yesterday" },
+    ]);
+    let asked = 0;
+    const read = await readSessionsDir(c1, allAlive, progress(), async () => {
+      asked += 1;
+      return new Map();
+    });
+    expect(read.live.map((r) => r.sessionId).sort()).toEqual([A, B].sort());
+    expect(asked).toBe(0);
+  });
+
+  test("liveRuns leaves out a run whose procStart is not its pid's start time", async () => {
+    const c1 = dirWith([
+      { pid: 101, sessionId: A, procStart: STARTED },
+      { pid: 102, sessionId: B, procStart: STARTED },
+    ]);
+    const runs = await liveRuns(
+      [c1],
+      allAlive,
+      1000,
+      undefined,
+      async () =>
+        new Map([
+          [101, STARTED_MS],
+          [102, LATER_MS],
+        ]),
+    );
+    expect(runs).toEqual([{ configDir: c1, sid: A, pid: 101 }]);
+  });
+});
+
+describe("the start time ps lists, against procStart", () => {
+  test("ps's lstart in the C locale reads as UTC to the second, and what is not one reads as undefined", () => {
+    expect(parseLstart("Sat Dec 12 09:17:56 2026")).toBe(Date.UTC(2026, 11, 12, 9, 17, 56));
+    expect(parseLstart("Mon Dec  7 20:33:56 2026")).toBe(Date.UTC(2026, 11, 7, 20, 33, 56));
+    for (const text of ["", "yesterday", "Mon Foo  7 20:33:56 2026", "Mon Dec  7 20:33:56"]) {
+      expect(parseLstart(text)).toBeUndefined();
+    }
+  });
+
+  test("readStartTimes reads this process's start time and lists no pid that is not there, with one ps", async () => {
+    const gone = Bun.spawn(["true"]);
+    await gone.exited;
+    const times = await readStartTimes([LIVE_PID, gone.pid]);
+    expect(times?.has(gone.pid)).toBe(false);
+    const ps = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(LIVE_PID)], {
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    });
+    expect(times?.get(LIVE_PID)).toBe(parseLstart(ps.stdout.toString()));
+    expect(await readStartTimes([gone.pid])).toEqual(new Map());
   });
 });

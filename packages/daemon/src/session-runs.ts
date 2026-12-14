@@ -13,6 +13,7 @@ import {
   parseWith,
   type ClaudeSessionFile,
 } from "@ccmsg/protocol";
+import { parseLstart, readStartTimes, type StartTimes } from "./process-start.ts";
 import { type LateScan, type ScanProgress, withinBudget } from "./time-budget.ts";
 
 /** One live run of a session: the harness process `pid` holding session
@@ -44,11 +45,11 @@ export interface LeftOut {
 const NOTHING_TOLD: LeftOut = { late: () => {}, unread: () => {} };
 
 /** The live runs recorded in `<config dir>/sessions/<pid>.json` of each of
- * `configDirs`. A file whose process no longer runs is a run that ended
- * without removing it, and is left out. A record that cannot be read adds no
- * run, and a config dir that cannot be listed, or whose files are not all
- * read within `scanMs` of this process's running time (withinBudget), adds
- * none; `leftOut` is told of each. A process is one run however many of
+ * `configDirs`. A file whose process no longer runs (readSessionsDir) is a
+ * run that ended without removing it, and is left out. A record that cannot
+ * be read adds no run, and a config dir that cannot be listed, or whose
+ * files are not all read within `scanMs` of this process's running time
+ * (withinBudget), adds none; `leftOut` is told of each. A process is one run however many of
  * `configDirs` name its config dir (one through a symlink, another by its
  * realpath): it is listed once, so it is sent to once. */
 export async function liveRuns(
@@ -56,12 +57,13 @@ export async function liveRuns(
   isAlive: (pid: number) => boolean,
   scanMs: number = RUNS_SCAN_MS,
   leftOut: LeftOut = NOTHING_TOLD,
+  startTimes: StartTimes = readStartTimes,
 ): Promise<SessionRun[]> {
   const perDir = await Promise.all(
     configDirs.map((configDir) => {
       const progress: ScanProgress = { listed: undefined, read: 0 };
       return withinBudget(
-        runsIn(configDir, isAlive, progress, leftOut),
+        runsIn(configDir, isAlive, startTimes, progress, leftOut),
         scanMs,
         (spent): SessionRun[] => {
           leftOut.late({ dir: path.join(configDir, "sessions"), ...progress, ...spent });
@@ -78,10 +80,11 @@ export async function liveRuns(
 async function runsIn(
   configDir: string,
   isAlive: (pid: number) => boolean,
+  startTimes: StartTimes,
   progress: ScanProgress,
   leftOut: LeftOut,
 ): Promise<SessionRun[]> {
-  const read = await readSessionsDir(configDir, isAlive, progress);
+  const read = await readSessionsDir(configDir, isAlive, progress, startTimes);
   if (read.unread !== undefined) leftOut.unread(path.join(configDir, "sessions"), read.unread);
   return read.live.map(({ sessionId: sid, pid, cwd, name }) => ({
     configDir,
@@ -94,9 +97,9 @@ async function runsIn(
 
 /** What one config dir's `sessions/` says. */
 export interface SessionsDirRead {
-  /** The records of processes that still run. A record whose process no
-   * longer runs is a run that ended without removing it, and is left out, as
-   * is one removed while the dir was read. */
+  /** The records of processes that still run (stillRunning). A record whose
+   * process no longer runs is a run that ended without removing it, and is
+   * left out, as is one removed while the dir was read. */
   live: ClaudeSessionFile[];
   /** Why the dir was not read whole: `sessions/` could not be listed, or the
    * named records could not be read or did not read as a record. Absent when
@@ -110,6 +113,7 @@ export async function readSessionsDir(
   configDir: string,
   isAlive: (pid: number) => boolean,
   progress: ScanProgress = { listed: undefined, read: 0 },
+  startTimes: StartTimes = readStartTimes,
 ): Promise<SessionsDirRead> {
   const sessionsDir = path.join(configDir, "sessions");
   let names: string[];
@@ -131,13 +135,41 @@ export async function readSessionsDir(
       }
     }),
   );
-  const live: ClaudeSessionFile[] = [];
+  const alive: ClaudeSessionFile[] = [];
   const unread: string[] = [];
   for (const read of reads) {
     if (typeof read === "string") unread.push(read);
-    else if (read !== null) live.push(read);
+    else if (read !== null) alive.push(read);
   }
+  const live = await stillRunning(alive, startTimes);
   return unread.length > 0 ? { live, unread } : { live };
+}
+
+/** Those of `records` (each of a pid that is there) whose process is the one
+ * that runs under its pid now: a record whose `procStart` is not the start
+ * time `ps` lists for the pid names a process that ended, its pid since taken
+ * by another, and is left out, as is one whose pid `ps` no longer lists. The
+ * start times of all the records are read with one `ps`, and only when one of
+ * them has a `procStart` to compare with. A record without one, or with one
+ * that does not read as a start time, and every record when `ps` could not be
+ * read, cannot be told from another process, and is kept: what it says of the
+ * process is all there is to go by. */
+async function stillRunning(
+  records: readonly ClaudeSessionFile[],
+  startTimes: StartTimes,
+): Promise<ClaudeSessionFile[]> {
+  const recorded = new Map<ClaudeSessionFile, number>();
+  for (const record of records) {
+    const at = record.procStart === undefined ? undefined : parseLstart(record.procStart);
+    if (at !== undefined) recorded.set(record, at);
+  }
+  if (recorded.size === 0) return [...records];
+  const listed = await startTimes([...new Set([...recorded.keys()].map((r) => r.pid))]);
+  if (listed === undefined) return [...records];
+  return records.filter((record) => {
+    const at = recorded.get(record);
+    return at === undefined || listed.get(record.pid) === at;
+  });
 }
 
 /** One `<pid>.json`: the record of a process that still runs, null for one

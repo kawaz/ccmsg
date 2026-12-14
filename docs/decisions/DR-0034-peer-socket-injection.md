@@ -63,7 +63,11 @@ sequenceDiagram
 
 注入宛先となる `daemon.sessions` は、セッションが v1 CLI で `hello` したか否かではなく、harness 自身の登録簿から導出する。これにより、ccmsg を一度も実行していない稼働中セッションも生存セッションとして扱える。
 
-- **登録簿の読み取り**: 受け持つ config dir (§2) ごとの `sessions/<pid>.json` のうち、プロセスが生存中で受け持ち対象に該当するものを集約する (`packages/daemon/src/agents.ts`、`session-runs.ts` の `readSessionsDir`。`send_message` / `peer_list` と同じ読み元)。`claude agents --json` と行単位で一致することを確認済み (2026-10-18、2 config dir) のため子プロセスを起こさず直接読む。各 `sessions/` を watch して変化時に再読し、さらに 5 秒周期でも再読する (プロセスがファイルを残して異常終了した場合や後から config dir が増えた場合への対応)。daemon 起動〜停止まで常時監視する (注: 生死は pid 生存のみで判定するため、残骸ファイルの pid が別プロセスに再利用されると生存扱いになる)
+- **登録簿の読み取り**: 受け持つ config dir (§2) ごとの `sessions/<pid>.json` のうち、記録が指すプロセスが今も動いていて受け持ち対象に該当するものを集約する (`packages/daemon/src/agents.ts`、`session-runs.ts` の `readSessionsDir`。`send_message` / `peer_list` / `session_kill` 等と同じ読み元)。`claude agents --json` と行単位で一致することを確認済み (2026-10-18、2 config dir) のため子プロセスを起こさず直接読む。各 `sessions/` を watch して変化時に再読し、さらに 5 秒周期でも再読する (プロセスがファイルを残して異常終了した場合や後から config dir が増えた場合への対応)。daemon 起動〜停止まで常時監視する
+- **記録が指すプロセスの確認**: pid とプロセスの起動時刻の組で確かめる。pid が存在しない記録は除く。記録の `procStart` (Claude Code が書く、C ロケール・UTC の `ps -o lstart=` と同じ書式の起動時刻) を、`ps` が今その pid について返す起動時刻 (`LC_ALL=C TZ=UTC ps -o pid=,lstart=`) と秒単位で比べ、一致しない記録、および `ps` がその pid を返さない記録は、終了したプロセスの残骸 (pid が別プロセスに再利用された) として除く (`packages/daemon/src/process-start.ts`)
+  - 比べる値: `procStart` は動いているプロセスでは `ps` の起動時刻と秒まで一致する (2026-12-14、2 config dir の全記録で確認)。もう一方の時刻 `startedAt` (epoch ms) は Claude Code 自身が起動後に時計を読んだ値で、同じ記録群で起動時刻より 0.3〜1.9 秒遅れていたため、誤差の幅を決められず比較に使わない。両者とも同じ OS の起動時刻を秒単位に切り捨てた値なので、誤差を許さず一致で判定する
+  - 確認できない場合は載せる: `procStart` が無い記録、起動時刻として読めない記録、`ps` を実行できない・失敗した回は、記録が指すプロセスかどうかを確かめられないだけなので、pid の生存だけで判定する
+  - 費用: config dir 1 つの読み取りにつき、`procStart` を持つ生存記録の pid をまとめた `ps` を 1 回だけ実行する (記録が 3 件で約 10 ms)。結果は使い回さない (pid の再利用はプロセスの終了後に起こり、前回の確認結果からは分からないため)
 - **登録**: 登録簿にあり registry に未登録の `sid` を登録する (`state === "done"` の終了済み行は除外)。`cwd` は realpath 正規化し、`vcs` / `repository` を `cwd` から導出する (`repo-derive.ts`、[DR-0003](./DR-0003-wire-protocol.md) §3)。`transcript` は該当 config dir の `projects/` から `<sid>.jsonl` を引けた場合のみ設定し、未作成のセッションは次回以降のポーリングで再解決して見つかり次第 `peers` を push する
 - **`hello` との関係**: 既に registry にある `sid` は登録簿の値で上書きしない (`hello` の方が `branch`・`repo_root`・申告 transcript など詳しい)。登録簿経由で登録した後に届いた `hello` は通常どおり registry を更新する
 - **忘却 (`forgetSession` / `forgetUnlistedHellos`)**:
