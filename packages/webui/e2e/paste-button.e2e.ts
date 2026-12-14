@@ -12,7 +12,8 @@
 // - HTML to make markdown of offers plain / markdown / attachment, a text
 //   plain / markdown / quote / block / attachment. attachment and an image
 //   become an attachment with its [FILE<N>] at the caret.
-// - Esc closes the ways alone (the panel stays open).
+// - Esc closes the ways alone (the panel stays open); a press outside them
+//   closes them with nothing put in.
 //
 // The clipboard is the browser's own (Playwright's), filled by the page's copy
 // event or navigator.clipboard.write, not the OS's. The system's paste prompt
@@ -320,6 +321,21 @@ for (const engine of BROWSERS) {
             await ways.getByRole("button", { name: "block" }).click();
             await waitForValue(textarea, 'a \n```json\n{"a": 1}\n```\n b');
             expect(await undoStep(textarea)).toBe(undone);
+          },
+          E2E_TIMEOUT_MS,
+        );
+
+        test(
+          "a press outside the ways (on the textarea) closes them with nothing put in",
+          async () => {
+            await copyData(page, { "text/plain": "x\ny" });
+            const { box, textarea } = await fabBox();
+            await typeInto(textarea, "ab");
+            const ways = await openWays(box);
+            await textarea.click();
+            await ways.waitFor({ state: "hidden" });
+            await box.getByRole("button", { name: "貼り付け方を選ぶ", expanded: false }).waitFor();
+            expect(await textarea.inputValue()).toBe("ab");
           },
           E2E_TIMEOUT_MS,
         );

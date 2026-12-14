@@ -1027,9 +1027,12 @@ export function SessionInputComposer({
             tabWithinCompose(e, e.currentTarget, textareaRef.current);
             // Esc closes the panel: while a word is being converted, Esc is the
             // IME's; a select's Esc closes its choices (OverrideSelect); a send
-            // under way keeps it open, as ✕.
+            // under way keeps it open, as ✕; while a popover in the panel is
+            // open (📋's ways, its popovertarget shown expanded), the browser
+            // closes that popover on this Esc and the panel stays.
             if (e.key !== "Escape" || e.isComposing || busy) return;
             if (e.target instanceof HTMLSelectElement) return;
+            if (e.currentTarget.querySelector('[popovertarget][aria-expanded="true"]')) return;
             e.preventDefault();
             closePanel();
           }}

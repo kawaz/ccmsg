@@ -6,7 +6,7 @@
 //
 // ボタンも並びも、押して textarea のフォーカス・カーソル・ソフトウェアキーボードを
 // 動かさない (compose-focus.ts)。読んだ中身は並びを開いている間だけ持つ。
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { insertAtSelection } from "../paste-html-as-markdown.ts";
 import { attachmentSizeLabel, pastedText, type PasteWay } from "../paste-ways.ts";
 import { hasMarkdownStructure, parsePastedHtml } from "../pasted-html.ts";
@@ -41,7 +41,8 @@ export function PasteButton({
   disabled: boolean;
 }) {
   const [offer, setOffer] = useState<Offer | null>(null);
-  const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const waysRef = useRef<HTMLSpanElement | null>(null);
+  const waysId = useId();
   // 読んでいる間に押し直す・閉じる操作があったら、前の読みの結果は使わない。
   const readCount = useRef(0);
   const { frameRef } = view;
@@ -53,37 +54,30 @@ export function PasteButton({
   const keepFocus = keepsFocusOf(field);
   const tabIndex = useComposeControlTabIndex();
 
-  // 並びの外を押す・Esc・欄への入力で、何もせずに閉じる。並びが出た時から
-  // 受けるよう、描いた直後 (layout effect) に付ける (描いた後の effect では、
-  // 出た直後の Esc がダイアログに届いてダイアログごと閉じる)。
+  // 並びは popover="auto" (top layer)。外側を押す・Esc で閉じるのはブラウザの
+  // light dismiss に任せ、閉じたこと (toggle) を状態に写す。📋 は並びの
+  // popovertarget なので、📋 を押すのは並びの外側に数えない (押し直しは press が閉じる)。
+  // 開く・閉じるは状態から並びの表示へ写す (中身を描いた後に出すと、📋 の大きさから
+  // 広がる @starting-style がその中身に効く)。欄への入力でも閉じる。
   useLayoutEffect(() => {
-    if (offer === null) return;
-    const doc = wrapRef.current?.ownerDocument;
+    const ways = waysRef.current;
+    if (ways === null) return;
+    if (offer === null) {
+      if (ways.matches(":popover-open")) ways.hidePopover();
+      return;
+    }
+    if (!ways.matches(":popover-open")) ways.showPopover();
     const textarea = textareaIn(frameRef.current);
-    if (doc === undefined) return;
     const close = () => setOffer(null);
-    const onPointerDown = (event: PointerEvent) => {
-      const wrap = wrapRef.current;
-      if (wrap === null || !(event.target instanceof Node) || !wrap.contains(event.target)) {
-        close();
-      }
-    };
-    // 欄の Esc (入力パネルやダイアログを閉じる) より先に受け、並びだけを閉じる。
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
-    doc.addEventListener("pointerdown", onPointerDown, true);
-    doc.addEventListener("keydown", onKeyDown, true);
     textarea?.addEventListener("input", close);
-    return () => {
-      doc.removeEventListener("pointerdown", onPointerDown, true);
-      doc.removeEventListener("keydown", onKeyDown, true);
-      textarea?.removeEventListener("input", close);
-    };
+    return () => textarea?.removeEventListener("input", close);
   }, [offer, frameRef]);
+
+  const onToggle = (event: { newState: string }) => {
+    if (event.newState !== "closed") return;
+    readCount.current++;
+    setOffer(null);
+  };
 
   const press = () => {
     const count = ++readCount.current;
@@ -120,13 +114,15 @@ export function PasteButton({
 
   const ways = offer === null ? [] : offer.kind === "html" ? HTML_WAYS : PLAIN_WAYS;
   return (
-    <span class="compose-paste" ref={wrapRef}>
+    <span class="compose-paste">
       <button
         type="button"
         class="composer-attach-btn compose-paste-btn"
         aria-label="貼り付け方を選ぶ"
         title="貼り付け方を選ぶ"
         aria-expanded={offer !== null}
+        popovertarget={waysId}
+        popovertargetaction="hide"
         disabled={disabled || !view.source}
         tabIndex={tabIndex}
         onPointerDown={keepFocus}
@@ -134,24 +130,32 @@ export function PasteButton({
       >
         <span aria-hidden="true">📋</span>
       </button>
-      {offer !== null ? (
-        <span class="compose-paste-ways joined-buttons" role="group" aria-label="貼り付け方">
-          {ways
-            .filter((way) => way !== "attachment" || onFiles !== undefined)
-            .map((way) => (
-              <button
-                key={way}
-                type="button"
-                class="compose-paste-way"
-                tabIndex={tabIndex}
-                onPointerDown={keepFocus}
-                onClick={() => choose(way, offer)}
-              >
-                {way === "attachment" ? `attachment (${attachmentSizeLabel(offer.plain)})` : way}
-              </button>
-            ))}
-        </span>
-      ) : null}
+      <span
+        id={waysId}
+        ref={waysRef}
+        popover="auto"
+        class="compose-paste-ways joined-buttons"
+        role="group"
+        aria-label="貼り付け方"
+        onToggle={onToggle}
+      >
+        {offer === null
+          ? null
+          : ways
+              .filter((way) => way !== "attachment" || onFiles !== undefined)
+              .map((way) => (
+                <button
+                  key={way}
+                  type="button"
+                  class="compose-paste-way"
+                  tabIndex={tabIndex}
+                  onPointerDown={keepFocus}
+                  onClick={() => choose(way, offer)}
+                >
+                  {way === "attachment" ? `attachment (${attachmentSizeLabel(offer.plain)})` : way}
+                </button>
+              ))}
+      </span>
     </span>
   );
 }

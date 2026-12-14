@@ -6,11 +6,13 @@
 //     画像など非テキストのみならメニューを出さず即座に添付する
 //   - 候補選択時は選択範囲へ挿入してメニューを閉じる (attachment は text/plain を pasted.txt として添付)
 //   - 📋 やメニュー項目の mousedown で textarea のフォーカスを奪わず、選択後もフォーカスは textarea に残る
-//   - 外側クリック・Esc・textarea 入力で何もせず閉じる (Esc はメニューのみ閉じ親ダイアログへ伝播しない)
+//   - textarea 入力・📋 の再押下で何もせず閉じる
 //   - md プレビュー中は無効。添付非対応の欄では attachment を出さず非テキストも無視する
 //
 // happy-dom には execCommand がないため stubInsertText で置換する。
-// ⌘Z アンドゥやメニュー配置の実測は e2e/paste-button.e2e.ts で検証する。
+// happy-dom には popover が無いため showPopover / hidePopover を何もしない関数で置く。
+// 並びは popover="auto" なので、外側を押す・Esc で閉じるのはブラウザの light dismiss
+// で、⌘Z アンドゥやメニュー配置の実測と合わせて e2e/paste-button.e2e.ts で検証する。
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
@@ -27,6 +29,9 @@ const roots: HTMLElement[] = [];
 
 beforeEach(() => {
   insertText = stubInsertText();
+  for (const name of ["showPopover", "hidePopover"]) {
+    restores.push(stubProperty(HTMLElement.prototype, name, { configurable: true, value() {} }));
+  }
 });
 
 afterEach(async () => {
@@ -301,34 +306,6 @@ describe("the ways close with nothing put in", () => {
     expect(ways(mounted.root).length).toBe(5);
     return mounted;
   }
-
-  test("a press outside", async () => {
-    const { root, textarea } = await opened();
-    const outside = document.createElement("button");
-    document.body.append(outside);
-    await act(() => {
-      outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-    });
-    expect(ways(root)).toEqual([]);
-    expect(textarea.value).toBe("abc");
-    outside.remove();
-  });
-
-  test("Esc, which goes no further (the form's Esc does not run)", async () => {
-    const { root, textarea } = await opened();
-    let outerEsc = 0;
-    const onOuter = () => outerEsc++;
-    root.addEventListener("keydown", onOuter);
-    await act(() => {
-      textarea.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-      );
-    });
-    root.removeEventListener("keydown", onOuter);
-    expect(ways(root)).toEqual([]);
-    expect(outerEsc).toBe(0);
-    expect(textarea.value).toBe("abc");
-  });
 
   test("an input in the box", async () => {
     const { root, textarea } = await opened();

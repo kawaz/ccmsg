@@ -159,17 +159,18 @@ kawaz の指示の要点: 挿入形式を選べる貼り付けボタンを添付
 #### 選択肢バーのレイアウトとアニメーション
 
 - 見た目は連結ボタン (`.joined-buttons`、3 分割送信ボタンや `md | source` と共通): 選択肢を隙間なく 1 枠に並べ、外側の角のみ丸め、区切りに 1px 縦線を入れる。2 段に折り返した際も外枠は全体で 1 つとし、段間の横線は引かない
-- 📋 の位置に絶対配置で描画し、操作行のレイアウト領域は消費しない。包含ブロックは操作行 (`position: relative`) とし、フォーム内容幅の範囲に収める
+- 選択肢バーは `popover="auto"` の要素で top layer に描画し、操作行のレイアウト領域は消費しない。top layer の包含ブロックは画面全体のため、操作行を anchor (`--compose-paste-row`) にして左右の端を行の左右の端に置き、最大幅を行の幅にして、フォーム内容幅の範囲に収める
 - CSS anchor positioning で 📋 にアンカー配置する。横は 📋 の中央揃え (`justify-self: anchor-center`) で、はみ出す場合はブラウザが行内へ寄せる。縦は下端を 📋 の下端に揃え、上 (本文欄側) へ伸ばす。行幅を超える場合は折り返す (狭幅で 2 段)
 - 展開時は 📋 のサイズ (`anchor-size()`) から展開サイズへ、幅と高さを 120ms でアニメーション展開する (`@starting-style` + `interpolate-size: allow-keywords`)。`prefers-reduced-motion: reduce` ではアニメーションしない。閉じる際は即時非表示
-- 📋 は入力欄ごとに存在し同じ anchor 名を使うため、`anchor-scope` で名前スコープを 📋 と選択肢バーのラッパ内に閉じる
-- 使用する CSS 機能は Playwright の Chromium 159 と WebKit 27.2 の双方で動作確認済み。`popover` は top layer の包含ブロックが画面全体となりフォーム内へ収められないため使わない
+- 📋 と操作行は入力欄ごとに存在し同じ anchor 名を使うため、`anchor-scope` で名前スコープを 📋 と選択肢バーのラッパ内、操作行の中にそれぞれ閉じる
+- 使用する CSS 機能と `popover` は Playwright の Chromium と WebKit の双方で動作確認済み
 
 #### 閉じ方
 
-- 選択肢バーの外側クリック・Esc・入力欄への文字入力で何も挿入せず閉じる。📋 の再クリックでも閉じる。選択肢をクリックすると挿入して閉じる
-- Esc は選択肢バーのみを閉じる。`document` の capture フェーズで `keydown` を拾い既定動作と伝播を止めるため、入力パネルの Esc やダイアログの close request (Chromium / WebKit 実測) へ波及しない
-- これらのリスナは選択肢バー描画直後の layout effect で登録する。通常 effect だと展開直後の Esc がダイアログへ漏れてダイアログごと閉じる (実測)
+- 選択肢バーの外側を押す・Esc・入力欄への文字入力で何も挿入せず閉じる。選択肢をクリックすると挿入して閉じる。選択肢バーは 📋 に重なるため、開いている間 📋 は押せない
+- 外側を押す・Esc で閉じるのはブラウザの light dismiss (`popover="auto"`) に任せる。外側を押した判定は pointerdown と pointerup の両方が外側の時で、タッチで外側をスクロールし始めただけでは閉じない。📋 は選択肢バーの `popovertarget` (`popovertargetaction="hide"`) で、light dismiss は 📋 の押下を外側に数えない
+- Esc は選択肢バーのみを閉じる。ダイアログの中では、Esc の close request は一番上の選択肢バーにだけ届く (Chromium / WebKit 実測)。入力パネルの Esc の処理は、パネルの中に展開中の `popovertarget` (`aria-expanded="true"`) がある間は何もしない
+- 閉じたこと (`toggle` の `closed`) を部品の状態に写し、読んだ中身を破棄する。開く・閉じるは状態から選択肢バーの表示へ layout effect で写す (中身を描いた後に開くので、展開のアニメーションがその中身に効く)
 
 #### 挿入テキストの生成
 

@@ -12324,15 +12324,18 @@ circle.cache-ring-shape {
   gap: var(--space-4);
 }
 
-/* 貼り付けのボタン (📋) と入れ方の並び (DR-0065 §8)。並びは行に場所を取らず、
- * 📋 の上に重ねて浮かせる: 📋 の真ん中に揃え、下端を 📋 の下端に揃えて上へ
- * 伸ばし、操作の行 (フォームの中身の幅) からはみ出す時はブラウザが行の中へ
- * 寄せる (anchor-center の既定の寄せ)。行より広い時は折り返す。📋 は欄ごとに
- * あり同じ anchor の名前を持つので、名前の届く範囲を 📋 と並びの包みに閉じる。 */
+/* 貼り付けのボタン (📋) と入れ方の並び (DR-0065 §8)。並びは popover (top layer)
+ * で、行に場所を取らず 📋 の上に重ねて浮かせる: 📋 の真ん中に揃え、下端を 📋 の
+ * 下端に揃えて上へ伸ばし、操作の行 (フォームの中身の幅) からはみ出す時はブラウザが
+ * 行の中へ寄せる (anchor-center の既定の寄せ)。行より広い時は折り返す。top layer
+ * の包含ブロックは画面全体なので、横の範囲は操作の行を anchor にして行の左右の端に
+ * 置く。📋 と行は欄ごとにあり同じ anchor の名前を持つので、名前の届く範囲を
+ * それぞれ 📋 と並びの包み、行の中に閉じる。 */
 :is(.session-input-actions, .tl-comment-actions, .session-creator-compose-row):has(
   > .compose-paste
 ) {
-  position: relative;
+  anchor-name: --compose-paste-row;
+  anchor-scope: --compose-paste-row;
 }
 
 .compose-paste {
@@ -12345,20 +12348,22 @@ circle.cache-ring-shape {
 }
 
 /* 枠と仕切りは繋がったボタン (.joined-buttons) のもの。開く時は 📋 の大きさから
- * 広がる (変身したように見せる短い動き)。 */
+ * 広がる (変身したように見せる短い動き)。popover の UA の既定 (inset・margin・
+ * padding・overflow) はここで置き換える。 */
 .compose-paste-ways {
-  position: absolute;
+  position: fixed;
   position-anchor: --compose-paste;
-  left: 0;
-  right: 0;
+  inset: auto;
+  left: anchor(--compose-paste-row left);
+  right: anchor(--compose-paste-row right);
   bottom: anchor(bottom);
   justify-self: anchor-center;
-  z-index: 1;
+  margin: 0;
+  padding: 0;
   box-sizing: border-box;
   width: max-content;
-  max-width: 100%;
+  max-width: anchor-size(--compose-paste-row width);
   min-height: anchor-size(height);
-  display: flex;
   flex-wrap: wrap;
   align-items: stretch;
   justify-content: center;
@@ -12371,8 +12376,12 @@ circle.cache-ring-shape {
     height 120ms ease-out;
 }
 
+.compose-paste-ways:popover-open {
+  display: flex;
+}
+
 @starting-style {
-  .compose-paste-ways {
+  .compose-paste-ways:popover-open {
     width: anchor-size(width);
     height: anchor-size(height);
   }
