@@ -3010,48 +3010,6 @@ details[open] > summary > .session-tree-badges {
   opacity: 0.5;
 }
 
-.composer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-8);
-  margin-top: var(--space-11);
-  position: sticky;
-  bottom: 0;
-  background: var(--bg);
-}
-
-.composer-mention {
-  font-size: var(--font-size-sm);
-  color: var(--fg-muted);
-}
-
-/* textarea の高さは Composer.tsx の autosizeTextarea が内容に合わせて直接設定する。
- * 手動リサイズとの競合を避けるため `resize: none` とし、上限 (COMPOSER_MAX_HEIGHT_REM、
- * 10 行相当) を超えたら内部スクロールへ切り替える。 */
-.composer textarea {
-  resize: none;
-  /* 初期の最小高さを確保する (7 行相当)。autosizeTextarea は内容起点で高さを
-   * 書き換えるため、min-height が無いと空・1 行時に 1 行分へ潰れてしまう。
-   * 上限は JS の COMPOSER_MAX_HEIGHT_REM (10 行)。 */
-  min-height: 7rem;
-  font: inherit;
-  padding: var(--space-7);
-  border-radius: 0.4rem;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
-  overflow-y: auto;
-}
-
-.composer-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-}
-
 .composer-attach-buttons {
   display: flex;
   gap: var(--space-4);
@@ -3106,20 +3064,6 @@ details[open] > summary > .session-tree-badges {
   border: 0;
   opacity: 0;
   pointer-events: none;
-}
-
-.composer button[type="submit"] {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border: none;
-  border-radius: 0.4rem;
-  padding: var(--space-7) var(--space-13);
-  cursor: pointer;
-}
-
-.composer button[type="submit"]:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* 添付一覧は丸角ピルを横並び折り返しで配置する。× ボタンの誤タップ防止のため

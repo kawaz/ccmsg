@@ -31,7 +31,7 @@
 2. **外側を押したら閉じる** (置き換えられる 2 件 + 重なり): 同じ「外側を押したら閉じる」を 7 つの部品がそれぞれ自前で持ち、イベントの組が 4 通りある。うち `PasteButton.tsx` の貼り付け方の並びと吹き出しの ☰ メニュー (`bubbles.tsx`) は `popover="auto"` の light dismiss と Esc で置き換えられる。タッチでスクロールを始めただけで閉じる部品 (貼り付け方の並び、コードのコピーボタン) と閉じない部品 (入力パネル、☰ メニュー、TL の右のパネル) が混在している
 3. **検索結果の 1 件 (`SessionSearchPanel.tsx:80-135`)** (置き換えられる): `role="button"` の `div` の中に本物の `<button>` を 2 つ入れ、click と keydown の両方で `stopPropagation` して外側の遷移を止めている。`FileTree.tsx` と `FileSearchPanel.tsx` が既に取っている「行のリンクと操作のボタンを兄弟に並べる」形にすれば止める処理が要らない
 4. **クリックか選択かの判定** (重なり、1 件は判断できない): 「押した先が操作できる要素か」と「選択範囲が残っているか」を 7 箇所がそれぞれ書き、操作できる要素の一覧が 3 通りに分かれている。TL の項目の位置の選択 (`raw.tsx:183-197`) だけが選択範囲を見ず、文字を選び終えた click でも位置の選択が切り替わる
-5. **使われていない `autosizeTextarea`** (置き換えられる、置き換え済み): `composer-keydown.ts:48-54` は呼び出し元が無い。高さを中身に合わせるのは既に CSS の `field-sizing: content` (`app.css:2180` ほか 3 箇所) が持っている
+5. **使われていない `autosizeTextarea`** (置き換えられる、置き換え済み): `composer-keydown.ts:48-54` は呼び出し元が無い。高さを中身に合わせるのは既に CSS の `field-sizing: content` (`app.css:2180` ほか 3 箇所) が持っている。**直した** (表の 66)
 
 ## 実用的な示唆 / ベストプラクティス
 
@@ -231,7 +231,7 @@ BCD の Safari の現行は 27.2 (2026-10-26)、Chromium の現行は 159 (2026-
 | 63 | `keep-scroll.ts:99, 148, 150`、`navigation.ts:403`、`ImageLightbox.tsx:18` | 操作に関わるモジュール変数 | 要る | 27、15、55 で扱った |
 | 64 | `ws.ts:114, 1383-1395`、`plamo-translate.ts:117` | WebSocket の接続と再接続の待ち、翻訳の再試行の待ち | 要る | UI のイベント処理でない |
 | 65 | `useJsonStringCopy.tsx:1-15, 99-130` | JSON の文字列のトークンに、1 つのコピーボタンを mouseover / click の委譲で重ねる | 要る | トークンごとに要素を作らないための設計意図 (`:6-15`) がある。状態はボタンの位置 1 つで、外へ出たら消える |
-| 66 | `composer-keydown.ts:39-54` (`autosizeTextarea`) | textarea の高さを中身に合わせる | 置き換えられる (置き換え済み) | 呼び出し元が無い (`autosizeTextarea\(` の検索は定義の 1 行だけ)。高さを中身に合わせるのは `app.css:2180, 9594, 9831, 10119` の `field-sizing: content` が持つ |
+| 66 | `composer-keydown.ts:39-54` (`autosizeTextarea`) | textarea の高さを中身に合わせる | 置き換えられる (置き換え済み) | 呼び出し元が無い (`autosizeTextarea\(` の検索は定義の 1 行だけ)。高さを中身に合わせるのは `app.css:2180, 9594, 9831, 10119` の `field-sizing: content` が持つ。**直した**: `autosizeTextarea` と、それだけが使う `COMPOSER_*` の定数、どの要素にも付かない `.composer` 系の CSS (`.composer`、`.composer-mention`、`.composer textarea`、`.composer-actions`、`.composer button[type="submit"]`) を消した |
 | 67 | `SessionInputFrame.tsx:54-89`、`textarea-top-resize.ts:15-22` | 入力欄の上端のつまみで高さを変える | 要る | 高さはブラウザの組み込みの resize と同じ inline style に書く (設計意図 `textarea-top-resize.ts:11-14`) |
 | 68 | `app.css:886-887, 3435-3436, 8126-8130, 8207-8213, 8229-8238, 8247-8251, 12197, 12227-12240` | ドラッグの持ち手の `touch-action: none` と `user-select: none`、中の textarea・読む箱だけ `text` に戻す | 要る | 固定の CSS で、JS の状態で切り替えない |
 | 69 | `app.css:4535-4576, 5736-5746, 10267-10321` ほか `pointer-events` の 21 行 (コメント含む) | 見えない間のボタンや重なる表示を押せなくする | 要る | 固定の CSS と疑似クラス (`:hover`、`:focus-visible`) と、部品の class (`.revealed` 等) で決まる |
