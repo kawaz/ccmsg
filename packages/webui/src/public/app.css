@@ -5729,8 +5729,13 @@ button.session-tab {
 }
 
 /* セッションの Claude Code のプロセスがすべて終わっている間の TL の末尾の行
- * (DR-0080 §2)。Waiting... の行と同じ形と大きさを danger の色で描く。 */
+ * (DR-0080 §2)。Waiting... の行と同じ形と大きさを danger の色で描き、文言の右に
+ * 「再起動」を並べる (§3)。 */
 .tl-process-ended-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
   border-left: 3px solid var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
@@ -5739,6 +5744,26 @@ button.session-tab {
   font-size: var(--font-size-4xl);
   font-weight: 600;
   color: var(--danger);
+}
+
+/* 「再起動」。TL の末尾の並びのボタン (応答中の行の「中断」、.tl-turn-abort) と
+ * 同じ枠のピル。押すと Status タブの再起動を開くので、hover は accent にする。 */
+.tl-process-ended-restart {
+  min-height: 1.75rem;
+  padding: 0 var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 0.85em;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tl-process-ended-restart:hover {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 /* セッションのプロセスが現在のログインとは別のログインにある間の TL の末尾の行

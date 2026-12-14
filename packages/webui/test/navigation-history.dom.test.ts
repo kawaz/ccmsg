@@ -21,6 +21,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { PeerInfo, ReplyOf } from "@ccmsg/protocol";
 import {
   currentEntryIsNewArrival,
+  openStatusDialog,
   pushNavigation,
   replaceNavigation,
   setupNavigation,
@@ -568,5 +569,70 @@ describe("a back / forward to a session's root URL (R4)", () => {
       "head",
     ]);
     expect(state.missingTarget).toBeNull();
+  });
+});
+
+// DR-0080 §3: the Timeline's 再起動 moves to the Status tab with its 再起動
+// dialog asked for in the navigation's info, never in the URL, so the dialog
+// comes to the store with that arrival only.
+describe("a move to the Status tab asking for a dialog there", () => {
+  test("pushes the Status tab's URL, and the dialog comes to the store with the arrival", () => {
+    const store = hydratedStore();
+    const navigation = load(`${S}/timeline/head`, store);
+    openStatusDialog(SID, "restart");
+    expect(navigation.committed).toEqual([`push ${S}/status`]);
+    expect(store.getState().arrivalDialog).toEqual({ sid: SID, dialog: "restart" });
+  });
+
+  test("a 戻る / 進む onto the entry, or a move away, brings no dialog", () => {
+    const store = hydratedStore();
+    const navigation = load(`${S}/timeline/head`, store);
+    openStatusDialog(SID, "restart");
+    navigation.traverse(`${S}/timeline/head`);
+    expect(store.getState().arrivalDialog).toBeNull();
+    navigation.traverse(`${S}/status`);
+    expect(store.getState().arrivalDialog).toBeNull();
+    navigation.navigate(`${S}/files`, { history: "push" });
+    expect(store.getState().arrivalDialog).toBeNull();
+  });
+
+  test("the entry reloaded brings no dialog", () => {
+    const store = hydratedStore();
+    load(`${S}/status`, store, "reload");
+    expect(store.getState().arrivalDialog).toBeNull();
+  });
+
+  test("with a panel open, its contents travel along and the dialog still comes", () => {
+    const store = hydratedStore();
+    const navigation = load(`${S}/timeline/head?sb.search=foo`, store);
+    switchSidebarPanel(store, "session-search");
+    openStatusDialog(SID, "restart");
+    expect(navigation.committed.at(-1)).toBe(`push ${S}/status?sb.search=foo`);
+    expect(store.getState().arrivalDialog).toEqual({ sid: SID, dialog: "restart" });
+  });
+
+  test("a session asked of the daemon first (nothing here locates it) keeps the dialog it asked for", async () => {
+    const store = hydratedStore();
+    const installed = installFakeNavigation(`${S}/timeline/head`, null);
+    restoreNavigation = installed.restore;
+    // No answer from the daemon: the navigation is let in, re-issued.
+    setupNavigation(store, {
+      ...wsOf(store),
+      sessionSearch: () => Promise.reject(new Error("socket closed")),
+    });
+    openStatusDialog(NOWHERE, "restart");
+    await settle();
+    expect(installed.navigation.committed).toEqual([`push /s/${NOWHERE}/status`]);
+    expect(store.getState().arrivalDialog).toEqual({ sid: NOWHERE, dialog: "restart" });
+  });
+
+  test("a session the daemon says names nothing: the 404, and no dialog", async () => {
+    const store = hydratedStore();
+    const navigation = load(`${S}/timeline/head`, store);
+    openStatusDialog(NOWHERE, "restart");
+    await settle();
+    expect(navigation.committed).toEqual([]);
+    expect(store.getState().missingTarget).toEqual({ kind: "session", id: NOWHERE });
+    expect(store.getState().arrivalDialog).toBeNull();
   });
 });

@@ -61,6 +61,8 @@ import {
   type StatusFormName,
 } from "../status-session-forms.ts";
 import { readStorage, writeStorage } from "../storage.ts";
+import type { ArrivalDialogRequest } from "../store.ts";
+import { useStoreState } from "../useStore.ts";
 import { errorMessage } from "../utils.ts";
 import { shouldSendOnKeyDown } from "./composer-keydown.ts";
 import { ComposePreview, ComposeViewTabs, useComposeView } from "./ComposePreview.tsx";
@@ -723,14 +725,18 @@ function RestartForm({
   sid,
   restart,
   blocked,
+  onSent,
   onRestarted,
 }: {
   sid: string;
   restart: SessionRestart;
   blocked: boolean;
+  /** The restart was asked for. */
+  onSent: () => void;
   onRestarted: () => void;
 }) {
   const send: ResumeSend = (prompt, shown) => {
+    onSent();
     void restart.start(restartAsk(prompt, shown)).then((result) => {
       if (result.ok) onRestarted();
     });
@@ -758,6 +764,7 @@ function EndedRestartForm({
   name,
   resume,
   blocked,
+  onSent,
   onResumed,
 }: {
   sid: string;
@@ -765,12 +772,15 @@ function EndedRestartForm({
   name: string;
   resume: StatusLaunch;
   blocked: boolean;
+  /** The resume was asked for. */
+  onSent: () => void;
   onResumed: () => void;
 }) {
   const running = resume.state.status === "running";
   const send: ResumeSend = (prompt) => {
     const read = endedRestartLaunch({ sid, cwd, name, prompt });
     if (!read.ok) return read.failure.issues.map((issue) => issue.message);
+    onSent();
     void resume.start(read.value).then((settled) => {
       if (launchSucceeded(settled)) onResumed();
     });
@@ -873,7 +883,15 @@ export function ActionRow({
  * with the model, effort and prompt chosen in its dialog and nothing else — no
  * name, no resume), 再起動 (`restartShown`) and fork (a new session on this
  * one's history, this one left running; it needs the cwd, not the process),
- * each opening its dialog. */
+ * each opening its dialog.
+ *
+ * A move here that asked for the 再起動 (the Timeline's 再起動 by
+ * プロセスは停止済み, navigation.ts `openStatusDialog`) opens it as a press of
+ * its row does, once the row is there to press: the request held in the store
+ * (`arrivalDialog`) is answered while rendering (react.dev "Adjusting some
+ * state when a prop changes"). The request stays until the dialog closes or
+ * sends, so the list mounted again before that (the panel waiting for the
+ * snapshot) opens it again, and after that does not. */
 export function SessionActions({
   sid,
   cwd,
@@ -904,18 +922,35 @@ export function SessionActions({
    * §11); undefined when it did none. */
   autoRestart: SessionAutoRestart | undefined;
 }) {
+  const { store } = useApp();
   const [opened, setOpened] = useState<"launch" | "restart" | "resume" | "fork" | null>(null);
-  const close = () => setOpened(null);
+  const arrival = useStoreState(store, (s) =>
+    s.arrivalDialog !== null && s.arrivalDialog.sid === sid ? s.arrivalDialog : null,
+  );
+  const [answered, setAnswered] = useState<ArrivalDialogRequest | null>(null);
+  // The 再起動 the arrival asked for has had its one opening.
+  const settleArrival = () => {
+    if (arrival !== null) store.dispatch({ type: "arrival-dialog/settled" });
+  };
+  const close = () => {
+    setOpened(null);
+    settleArrival();
+  };
   const openLaunch = cwd === null ? undefined : () => setOpened("launch");
   // A restart of the live session stops it on the way: while it runs, the
   // session is between its processes, not ended.
   const resumesEnded = ended && !restart.busy;
+  const restartRowShown = restartShown || resumesEnded;
   const openRestart = resumesEnded
     ? cwd === null
       ? undefined
       : () => setOpened("resume")
     : () => setOpened("restart");
   const openFork = cwd === null ? undefined : () => setOpened("fork");
+  if (arrival !== null && arrival !== answered && restartRowShown && openRestart !== undefined) {
+    setAnswered(arrival);
+    openRestart();
+  }
   return (
     <section class="status-section status-session-actions">
       <h3 class="status-section-title">セッション操作</h3>
@@ -933,7 +968,7 @@ export function SessionActions({
             起動
           </button>
         </ActionRow>
-        {restartShown || resumesEnded ? (
+        {restartRowShown ? (
           <ActionRow
             name="再起動"
             description={
@@ -988,7 +1023,13 @@ export function SessionActions({
       ) : null}
       {opened === "restart" ? (
         <ModalDialog title="再起動" closable={!restart.busy} onClose={close}>
-          <RestartForm sid={sid} restart={restart} blocked={blocked} onRestarted={close} />
+          <RestartForm
+            sid={sid}
+            restart={restart}
+            blocked={blocked}
+            onSent={settleArrival}
+            onRestarted={close}
+          />
         </ModalDialog>
       ) : null}
       {opened === "resume" && cwd !== null ? (
@@ -1003,6 +1044,7 @@ export function SessionActions({
             name={name}
             resume={restart.ofEnded}
             blocked={blocked}
+            onSent={settleArrival}
             onResumed={close}
           />
         </ModalDialog>

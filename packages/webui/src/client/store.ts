@@ -56,6 +56,7 @@ import {
   type SidebarUrlState,
 } from "./sidebar-url.ts";
 import { initialSidebarPanel, type SidebarPanelKind } from "./sidebar-panel.ts";
+import type { ArrivalDialog } from "./navigation.ts";
 import { readSessionStorage, readStorage } from "./storage.ts";
 import { layoutNarrow } from "./layout-mode.ts";
 import { initialPaneTreesOpen, type PaneTree, type PaneTreesOpen } from "./pane-trees.ts";
@@ -103,6 +104,13 @@ export type View = "home" | "session" | "timeline" | "usage" | "catalog";
 
 /** A URL that named a session which is not there. */
 export type MissingTarget = { kind: "session"; id: string };
+
+/** A dialog asked to open on arriving at the Status tab of `sid`
+ * (`AppState.arrivalDialog`). */
+export interface ArrivalDialogRequest {
+  sid: string;
+  dialog: ArrivalDialog;
+}
 
 /** Selected-file state within a SessionTreeState (DR-0008): mirrors the
  * loading/loaded/error lifecycle of a single fs_read round trip. `path` lets
@@ -334,6 +342,13 @@ export interface AppState {
    * right the URL of a place just reached are done only on a new arrival.
    * Comes with `locator/changed`, from the same navigation. */
   entryArrivedAnew: boolean;
+  /** The dialog the navigation that brought the current entry asked to open
+   * where it arrives (`openStatusDialog`), with the session whose Status tab
+   * it is; null when none was asked, and once the dialog closed or sent what
+   * it holds (`arrival-dialog/settled`). Comes with `locator/changed` from
+   * the navigation's `info`, so a reload or a 戻る / 進む onto the entry does
+   * not bring it again. A new object each arrival. */
+  arrivalDialog: ArrivalDialogRequest | null;
   /** フォームパネルの中身 (検索の語、起動フォームの初期値)。URL の `sb.*` から
    * 導出した値で、ここが書き変わる経路は `locator/changed` だけ (= URL が正本)。
    *
@@ -551,6 +566,7 @@ export function initialState(): AppState {
     launchAvailable: false,
     sidebarPanel: initialSidebarPanel(),
     entryArrivedAnew: true,
+    arrivalDialog: null,
     sidebar: EMPTY_SIDEBAR_URL,
     peerSortKey: initialPeerSortKey(),
     usageTab: "quota",
@@ -723,7 +739,13 @@ export type Action =
        * by 戻る / 進む or a reload (navigation.ts `currentEntryIsNewArrival`).
        * Left out: newly reached. */
       arrivedAnew?: boolean;
+      /** The dialog the navigation asked to open where it arrives
+       * (navigation.ts `openStatusDialog`). Left out: none. */
+      dialog?: ArrivalDialog;
     }
+  // The dialog the arrival opened was closed, or sent what it holds: it is
+  // not opened again for the entry.
+  | { type: "arrival-dialog/settled" }
   | { type: "sidebar-panel/set"; panel: SidebarPanelKind | null }
   | { type: "navigation/missing"; target: MissingTarget | null }
   | { type: "sidebar/set"; open: boolean }
@@ -1472,8 +1494,16 @@ export function reducer(state: AppState, action: Action): AppState {
         // この参照が変わった時だけやり直す。
         sidebar: sameSidebarState(state.sidebar, action.sidebar) ? state.sidebar : action.sidebar,
         entryArrivedAnew: action.arrivedAnew ?? true,
+        arrivalDialog:
+          action.dialog !== undefined &&
+          action.locator.view === "session" &&
+          action.locator.tab === "status"
+            ? { sid: action.locator.sid, dialog: action.dialog }
+            : null,
       };
     }
+    case "arrival-dialog/settled":
+      return state.arrivalDialog === null ? state : { ...state, arrivalDialog: null };
     case "navigation/missing":
       return { ...state, missingTarget: action.target };
     case "sidebar-panel/set":

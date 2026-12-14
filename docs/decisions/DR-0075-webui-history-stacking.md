@@ -121,6 +121,7 @@ b: 現行のまま両方 `push`。
 | サイドバーのパネル | 開閉は URL に載せない。閉じる時はそのパネルの `sb.*` を replace で削除する。`sb.*` 付きの URL への新規の到達でそのパネルを開く | `navigation.ts` の `switchSidebarPanel` (`Sidebar.tsx`) と `setupNavigation` の `apply`、`sidebar-panel.ts` の `setSidebarPanel` |
 | `sb.*` (検索の語・起動フォームの初期値) | replace | `SessionSearchPanel.tsx` の `runSearch`・`resumeResult`、`sidebar-url.ts` |
 | Files の編集 | 開始は push、終了は back または replace | `locator.ts` の `edit`、`store.ts` の `selectedEdit`、`FileViewer.tsx` (`draftFromRead`、`isFileSeen`、`TextFileEditor` の `savedText` と `data-unsaved`)、`navigation.ts` の `backOrReplace`、`app.css` の `.file-editor[data-unsaved]` |
+| TL の「プロセスは停止済み」の「再起動」 | push。開く dialog は URL に載せず遷移の `info` の `dialog` で渡し、新規の到達でだけ store に届く ([DR-0080](./DR-0080-timeline-process-ended-notice.md) §3) | `navigation.ts` の `openStatusDialog` と `setupNavigation` の `apply`、`store.ts` の `arrivalDialog` |
 | タブ・Files 内のファイルの選択・その他のリンク | push (`<a href>` の既定、`pushNavigation`) | `Tabs.tsx`、`FileTree.tsx`、`FileSearchPanel.tsx`、`FileViewer.tsx`、`timeline/tools.tsx`、`FileComments.tsx` など |
 
 ## Consequences

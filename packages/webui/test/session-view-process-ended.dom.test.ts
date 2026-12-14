@@ -123,3 +123,63 @@ describe("views other than the session's own Timeline", () => {
     expect(endedRow(root)).toBeNull();
   });
 });
+
+// DR-0080 §3: 再起動 beside the words, where the Status tab offers its
+// 再起動 (the daemon can launch). Pressed, it moves to the session's Status
+// tab (a push) asking, in the navigation's info, for the 再起動 dialog there.
+describe("再起動 beside the stopped row", () => {
+  /** The navigations asked for, as navigation.navigate got them. */
+  function recordNavigations(): Array<{ url: string; options: unknown }> {
+    const asked: Array<{ url: string; options: unknown }> = [];
+    restores.push(
+      stubGlobal("navigation", {
+        navigate(url: string, options: unknown) {
+          asked.push({ url, options });
+        },
+      }),
+    );
+    return asked;
+  }
+
+  function restartButton(root: HTMLElement): HTMLButtonElement | null {
+    const found = root.querySelector(".tl-process-ended-notice .tl-process-ended-restart");
+    return found instanceof HTMLButtonElement ? found : null;
+  }
+
+  test("shown where the daemon can launch; pressed, it goes to Status asking for its 再起動", async () => {
+    const asked = recordNavigations();
+    const { store, root } = await open(ENDED);
+    await act(() => store.dispatch({ type: "launch/availability", available: true }));
+    const button = restartButton(root);
+    expect(button?.textContent).toBe("再起動");
+    expect(root.querySelector(".tl-process-ended-notice-label")?.textContent).toBe(
+      "プロセスは停止済み",
+    );
+    await act(() => button?.click());
+    expect(asked).toEqual([
+      {
+        url: `/s/${SID}/status`,
+        options: { history: "push", info: { sidebar: "composed", dialog: "restart" } },
+      },
+    ]);
+  });
+
+  test("not shown while the process runs: the row itself is not there", async () => {
+    const { store, root } = await open(RUNNING);
+    await act(() => store.dispatch({ type: "launch/availability", available: true }));
+    expect(endedRow(root)).toBeNull();
+    expect(root.querySelector(".tl-process-ended-restart")).toBeNull();
+  });
+
+  test("not shown where the daemon cannot launch (Status offers no 再起動 there)", async () => {
+    const { root } = await open(ENDED);
+    expect(endedRow(root)).toEqual(SHOWN);
+    expect(restartButton(root)).toBeNull();
+  });
+
+  test("an empty transcript's stopped row has it too", async () => {
+    const { store, root } = await open(ENDED, { lines: [] });
+    await act(() => store.dispatch({ type: "launch/availability", available: true }));
+    expect(restartButton(root)).not.toBeNull();
+  });
+});

@@ -3,7 +3,7 @@ import * as v from "valibot";
 import type { Store } from "./useStore.ts";
 import type { AppState } from "./store.ts";
 import type { createWsClient } from "./ws.ts";
-import { parseUrl, positionHref, timelineHref, type Locator } from "./locator.ts";
+import { parseUrl, positionHref, statusHref, timelineHref, type Locator } from "./locator.ts";
 import {
   EMPTY_SIDEBAR_URL,
   hasSidebarState,
@@ -33,13 +33,20 @@ const RecentRecordSchema = v.object({
 export type RecentRecord = Output<typeof RecentRecordSchema>;
 const RecentRecordTextSchema = jsonText(RecentRecordSchema);
 
+/** The dialogs a move can open where it arrives (`openStatusDialog`): the
+ * Status tab's 再起動. */
+const ARRIVAL_DIALOGS = ["restart"] as const;
+export type ArrivalDialog = (typeof ARRIVAL_DIALOGS)[number];
+
 /** The `info` a navigation this module re-issued carries: `sidebar:
  * "composed"` once the open panel has been carried over, `session:
  * "looked-up"` once the daemon was asked whether the session it names exists
- * (`unlocatedSession`). */
+ * (`unlocatedSession`); and the one a move opening a dialog where it arrives
+ * carries, `dialog` (`openStatusDialog`). */
 const NavigationInfoSchema = v.looseObject({
   sidebar: v.optional(v.string()),
   session: v.optional(v.string()),
+  dialog: v.optional(v.picklist(ARRIVAL_DIALOGS)),
 });
 
 export type WsClient = ReturnType<typeof createWsClient>;
@@ -329,6 +336,18 @@ export function replaceNavigation(url: string, sidebar?: SidebarUrlState): void 
   navigateTo("replace", url, sidebar);
 }
 
+/** Moves to the Status tab of `sid` (a push, as a tab change is) with
+ * `dialog` open there, as a press of its button there opens it. The dialog
+ * rides the navigation's `info`, not the URL: it reaches the store with this
+ * arrival only (`locator/changed`'s `dialog`), so a reload or a 戻る / 進む
+ * onto the entry does not open it again. */
+export function openStatusDialog(sid: string, dialog: ArrivalDialog): void {
+  window.navigation.navigate(navigationTarget(statusHref(sid), location.search), {
+    history: "push",
+    info: { ...SIDEBAR_COMPOSED, dialog },
+  });
+}
+
 /** The `sb.*` of `state` that belong to `panel`: the launch form's fields to
  * the launch panel, the search words to the Session Search panel. */
 function panelSidebarState(state: SidebarUrlState, panel: SidebarPanelKind): SidebarUrlState {
@@ -445,15 +464,23 @@ export function setupNavigation(store: Store, ws: WsClient): void {
   // 開き、開いているパネルと異なるパネルの値のみを持つ時はそのパネルに切り
   // 替える。戻る / 進む・リロードと、パネルの値を持ち越す・外すだけの遷移
   // (`openPanels` が false) では開閉を変えない。
+  // `dialog`: the one the navigation's `info` asked to open where it arrives.
   const apply = (
     url: URL,
     locator: Locator = parseUrl(url.pathname, url.search),
     openPanels = true,
+    dialog: ArrivalDialog | null = null,
   ): void => {
     shown = locator;
     const sidebar = parseSidebarUrl(url.search);
     const arrivedAnew = currentEntryIsNewArrival();
-    store.dispatch({ type: "locator/changed", locator, sidebar, arrivedAnew });
+    store.dispatch({
+      type: "locator/changed",
+      locator,
+      sidebar,
+      arrivedAnew,
+      ...(dialog !== null ? { dialog } : {}),
+    });
     if (!openPanels || !arrivedAnew) return;
     const kinds = panelsOfSidebarState(sidebar);
     const open = store.getState().sidebarPanel;
@@ -569,7 +596,7 @@ export function setupNavigation(store: Store, ws: WsClient): void {
           }
           window.navigation.navigate(`${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`, {
             history,
-            info: SESSION_LOOKED_UP,
+            info: { ...(info.ok ? info.value : {}), ...SESSION_LOOKED_UP },
           });
         });
         return;
@@ -597,8 +624,9 @@ export function setupNavigation(store: Store, ws: WsClient): void {
     const targetSid = locatorSid(target);
     if (currentSid && currentSid !== targetSid) saveRecent(currentSid, currentUrl());
 
+    const dialog = info.ok ? (info.value.dialog ?? null) : null;
     event.intercept({
-      handler: () => apply(targetUrl, target, !panelsKept),
+      handler: () => apply(targetUrl, target, !panelsKept, dialog),
     });
   });
 

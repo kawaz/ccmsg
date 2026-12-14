@@ -400,11 +400,22 @@ export function WaitingNotice() {
 /** The end of the session's Timeline while every Claude Code process of the
  * session has ended (DR-0080 §2): a Timeline left open does not otherwise
  * tell a stopped session from one that only says nothing. The same row shape
- * as Waiting... in danger. */
-export function ProcessEndedNotice() {
+ * as Waiting... in danger. With `onRestart` (the daemon can launch), 再起動
+ * beside the words: the Status tab's 再起動, opened there (DR-0080 §3). */
+export function ProcessEndedNotice({ onRestart }: { onRestart?: (() => void) | undefined }) {
   return (
     <div class="tl-line tl-process-ended-notice" role="status">
       <span class="tl-process-ended-notice-label">プロセスは停止済み</span>
+      {onRestart !== undefined ? (
+        <button
+          type="button"
+          class="tl-process-ended-restart"
+          title="Status タブで再起動を開く"
+          onClick={onRestart}
+        >
+          再起動
+        </button>
+      ) : null}
     </div>
   );
 }

@@ -60,7 +60,7 @@ import { forkDividerGroupIndex } from "../../fork-divider.ts";
 import { SearchBar } from "../SearchBar.tsx";
 import { TimelineToolbarBadges } from "./TimelineToolbarBadges.tsx";
 import { badgeHref } from "../../notification-badges.ts";
-import { currentEntryId, replaceNavigation } from "../../navigation.ts";
+import { currentEntryId, openStatusDialog, replaceNavigation } from "../../navigation.ts";
 import { ErrorView } from "../ErrorView.tsx";
 import { useAutoOpenSettings } from "./useAutoOpenSettings.ts";
 import { useSidePanel } from "./useSidePanel.ts";
@@ -281,6 +281,10 @@ export function Timeline({
   // session's Status says (DR-0080 §1): the session's own Timeline only, as
   // Waiting....
   const processEnded = !agent && sessionStatus?.process_ended === true;
+  // Its 再起動 (DR-0080 §3): the Status tab's, opened there, offered where
+  // the Status tab offers it (the daemon can launch).
+  const launchAvailable = useStoreState(store, (s) => s.launchAvailable);
+  const restartFromStatus = launchAvailable ? () => openStatusDialog(sid, "restart") : undefined;
   // What the session runs as, for the end of the ctx line: its process
   // (uptime, Claude Code version), its ccmsg, and the host's Claude Code
   // version the process's is compared with.
@@ -2260,7 +2264,10 @@ export function Timeline({
                                         {/* A session stopped before anything was
                                          * written says so too (DR-0080 §2). */}
                                         {processEnded ? (
-                                          <ProcessEndedNotice key="process-ended" />
+                                          <ProcessEndedNotice
+                                            key="process-ended"
+                                            onRestart={restartFromStatus}
+                                          />
                                         ) : null}
                                       </>
                                     ) : (
@@ -2427,7 +2434,10 @@ export function Timeline({
                                             // Every process of the session has ended
                                             // (DR-0080 §2): the last word of the Timeline.
                                             processEnded ? (
-                                              <ProcessEndedNotice key="process-ended" />
+                                              <ProcessEndedNotice
+                                                key="process-ended"
+                                                onRestart={restartFromStatus}
+                                              />
                                             ) : null,
                                             // Shown while the newest prompt is not in sight and
                                             // the status lines at the bottom are, and
