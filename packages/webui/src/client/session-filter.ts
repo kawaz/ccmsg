@@ -10,6 +10,7 @@
 // gets the same meaning here.
 import {
   type AgentInfo,
+  type GoneSession,
   groupMatches,
   type ParsedFileSearchQuery,
   parseFileSearchQuery,
@@ -130,5 +131,21 @@ export function sessionBookmarkFilterFields(
     branch: peer?.vcs?.branch,
     cwd: shownCwd(repo, ws, bookmark.cwd),
     sid: bookmark.sid,
+  };
+}
+
+/** Filter fields of a row of Show gones (GoneSessions): what the row prints,
+ * as the tree's rows print it — the session's name, else the cwd's last
+ * segment, as the title; `repo` / `ws`; the cwd only where the row has
+ * neither. A gone session is a peers row as saved, so it has no branch. */
+export function goneSessionFilterFields(session: GoneSession): SessionFilterFields {
+  const repo = session.repo ?? "";
+  const ws = session.ws ?? "";
+  return {
+    title: session.name ?? lastPathSegment(session.cwd),
+    repo,
+    ws,
+    cwd: shownCwd(repo, ws, session.cwd),
+    sid: session.sid,
   };
 }

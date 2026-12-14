@@ -155,6 +155,7 @@ export const RESPONSE_SCHEMAS = {
   bookmark_set: BookmarkSetResponseSchema,
   bookmark_rows: BookmarkRowsResponseSchema,
   gone_sessions: GoneSessionsResponseSchema,
+  gone_session_remove: GoneSessionsResponseSchema,
   prompt_rows: PromptRowsResponseSchema,
   permit_request: PermitRequestResponseSchema,
   permit_read: PermitReadResponseSchema,

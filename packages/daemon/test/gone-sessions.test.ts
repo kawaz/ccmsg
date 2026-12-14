@@ -4,8 +4,9 @@
 // - 保存の契機は peers の行の変化。セッションの出入りは、それから SAVE_SETTLE_MS の間に次の出入りが無ければ保存する (ログアウトやシャットダウンでセッションが 1 つずつ終わる途中を保存しないため)。出入り以外の変化 (活動) は、待っている保存が無ければ SAVE_SETTLE_MS 後の保存を始める (待っている保存を後ろへずらさない)
 // - 現在のログインが daemon 自身のログインでないと分かっている間 (ログインなし、別のログイン) は保存しない。分からない間は保存する
 // - セッションの無いログインは、ファイルが無ければ作らない (空のファイルが次のログインで「前のログイン」になり、その前のログインのセッションを隠すため)。ファイルがあれば空でも書く (全部終えたことも記録)
-// - 保存のたびに、最後の書き込みから 90 日を超えたログインのファイルを消す
-// - gone は、自身のログイン以外で最後に書かれたファイルのセッションのうち、今のセッションのどれとも cwd が一致しないもの。last_activity_at の新しい順 (無いものは最後)
+// - 保存のたびに、自身のログイン以外のファイルのうち最後の書き込みが 3 日 (SAVED_KEEP_MS) 以内のものを全部残し、3 日以内のものが無い時だけ一番新しい 1 つを残して、他を消す (自身のログインのファイルは消さない)
+// - 保存 (ログインのファイル) の中のセッション (sid) の行を手で取り除ける (removeGoneSession): 書き直して (空になればファイルごと消して)、その後の一覧を返す
+// - gone は、自身のログイン以外の各ファイル (新しい順) のセッションのうち、今のセッションのどれとも cwd が一致しないもの。last_activity_at の新しい順 (無いものは最後)
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -20,7 +21,8 @@ import {
 } from "@ccmsg/protocol";
 import {
   goneSessions,
-  removeOldSaves,
+  removeGoneSession,
+  removeOlderSaves,
   SAVE_SETTLE_MS,
   SAVED_KEEP_MS,
   savedFileNameOf,
@@ -259,38 +261,201 @@ describe("when the daemon saves", () => {
   });
 });
 
-describe("removing the files of old logins", () => {
-  // 最後の書き込み (mtime) から SAVED_KEEP_MS (90 日) を超えたログインのファイルを消す。
-  // ちょうど 90 日のものは残す。ログインのファイルの名前でないものには触れない。
-  test("files last written more than 90 days ago go, the rest stay", async () => {
+const DAY = 86_400_000;
+const NOW = Date.parse("2026-12-14T03:00:00.000Z");
+const THIRD: LoginIdentity = { bootsessionuuid: BOOT, asid: 100001 };
+
+describe("removing the files of the other logins", () => {
+  // 自身のログイン以外のファイルは、最後の書き込みが SAVED_KEEP_MS (3 日) 以内のものを全部残す
+  // (再起動やログインを何度か繰り返しても一気に消えない)。3 日を超えたものは消す。自身のログインの
+  // ファイルは古くても消さない。ログインのファイルの名前でないものには触れない。
+  test("those within 3 days all stay, the older ones go, the own one is never removed", async () => {
     const dir = tmp("gone-");
-    const now = Date.parse("2026-12-14T03:00:00.000Z");
-    writeSaved(dir, EARLIER, [], new Date(now - SAVED_KEEP_MS));
-    writeSaved(dir, OTHER_BOOT, [], new Date(now - SAVED_KEEP_MS - 1000));
+    writeSaved(dir, OWN, [], new Date(NOW - 30 * DAY));
+    writeSaved(dir, EARLIER, [], new Date(NOW - 60_000));
+    writeSaved(dir, OTHER_BOOT, [], new Date(NOW - SAVED_KEEP_MS));
+    writeSaved(dir, THIRD, [], new Date(NOW - SAVED_KEEP_MS - 1000));
     const other = path.join(dir, "notes.json");
     fs.writeFileSync(other, "{}");
     fs.utimesSync(other, new Date(0), new Date(0));
-    await removeOldSaves(dir, now, silent);
-    expect(fs.readdirSync(dir).sort()).toEqual([savedFileNameOf(EARLIER), "notes.json"].sort());
+    await removeOlderSaves(dir, OWN, NOW, silent);
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      [
+        savedFileNameOf(OWN),
+        savedFileNameOf(EARLIER),
+        savedFileNameOf(OTHER_BOOT),
+        "notes.json",
+      ].sort(),
+    );
+  });
+
+  // 3 日以内のものが 1 つも無い時は、一番新しい 1 つだけ残す (どれだけ間が空いても直前の 1 つは残り、
+  // 過去の分は溜まらない)。
+  test("when none is within 3 days the newest one alone stays", async () => {
+    const dir = tmp("gone-");
+    writeSaved(dir, EARLIER, [], new Date(NOW - 400 * DAY));
+    writeSaved(dir, OTHER_BOOT, [], new Date(NOW - 10 * DAY));
+    writeSaved(dir, THIRD, [], new Date(NOW - 20 * DAY));
+    await removeOlderSaves(dir, OWN, NOW, silent);
+    expect(fs.readdirSync(dir)).toEqual([savedFileNameOf(OTHER_BOOT)]);
+  });
+
+  // 自分以外のファイルが 1 つでもあれば、必ず少なくとも 1 つは残る (1 つだけなら 1 年前でも)。
+  test("a lone other login's file stays however long ago it was written", async () => {
+    const dir = tmp("gone-");
+    writeSaved(dir, EARLIER, [], new Date(NOW - 400 * DAY));
+    await removeOlderSaves(dir, OWN, NOW, silent);
+    expect(fs.readdirSync(dir)).toEqual([savedFileNameOf(EARLIER)]);
+  });
+
+  // 「一番新しい」は読めるファイルの中で決め、読めないファイルは飛ばす。読めない新しいファイルが
+  // あっても、その次に新しい読めるファイルを残す (読めないファイルは、残す方より新しいので触れない)。
+  test("a file that does not read is not the newest that stays", async () => {
+    const dir = tmp("gone-");
+    writeSaved(dir, OTHER_BOOT, [], new Date(NOW - 10 * DAY));
+    writeSaved(dir, THIRD, [], new Date(NOW - 20 * DAY));
+    const broken = path.join(dir, savedFileNameOf(EARLIER));
+    fs.writeFileSync(broken, "not json");
+    fs.utimesSync(broken, new Date(NOW - 9 * DAY), new Date(NOW - 9 * DAY));
+    await removeOlderSaves(dir, OWN, NOW, silent);
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      [savedFileNameOf(EARLIER), savedFileNameOf(OTHER_BOOT)].sort(),
+    );
   });
 
   // 保存のたびに消す (daemon の常駐中に古くなったファイルも、次の保存で消える)。
   test("a save removes them", async () => {
     const dir = tmp("gone-");
-    const now = new Date("2026-12-14T03:00:00.000Z");
-    writeSaved(dir, OTHER_BOOT, [], new Date(now.getTime() - SAVED_KEEP_MS - 1000));
+    const now = new Date(NOW);
+    writeSaved(dir, EARLIER, [], new Date(NOW - DAY));
+    writeSaved(dir, OTHER_BOOT, [], new Date(NOW - 5 * DAY));
     const { saver } = saverFor(dir, { now: () => now, peers: () => [peer(SID_A, "/w/a")] });
     await saver.save();
-    expect(fs.readdirSync(dir)).toEqual([savedFileNameOf(OWN)]);
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      [savedFileNameOf(OWN), savedFileNameOf(EARLIER)].sort(),
+    );
+  });
+});
+
+describe("taking a gone session off", () => {
+  // 指定したログインのファイルから sid の行を取り除いて書き直し、その後の一覧を返す。行は印を付けて
+  // 残さず消す。他のログインや自身のログインのファイルには触れない。
+  test("the row goes off that login's file, and the list is answered again", async () => {
+    const dir = tmp("gone-");
+    writeSaved(
+      dir,
+      EARLIER,
+      [
+        { sid: SID_A, cwd: "/w/a" },
+        { sid: SID_B, cwd: "/w/b" },
+      ],
+      new Date("2026-12-14T02:30:00Z"),
+    );
+    writeSaved(dir, OTHER_BOOT, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-01T00:00:00Z"));
+    writeSaved(dir, OWN, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T03:00:00Z"));
+    const reply = await removeGoneSession(dir, OWN, [], EARLIER, SID_A, silent);
+    expect(reply).toEqual({
+      ok: true,
+      saves: [
+        {
+          login: EARLIER,
+          saved_at: "2026-12-14T02:30:00.000Z",
+          sessions: [{ sid: SID_B, cwd: "/w/b", repo: null, ws: null }],
+        },
+        {
+          login: OTHER_BOOT,
+          saved_at: "2026-12-01T00:00:00.000Z",
+          sessions: [{ sid: SID_A, cwd: "/w/a", repo: null, ws: null }],
+        },
+      ],
+    });
+    expect(readSaved(dir, EARLIER)).toEqual({
+      login: EARLIER,
+      saved_at: "2026-12-14T02:30:00.000Z",
+      sessions: [{ sid: SID_B, cwd: "/w/b" }],
+    });
+    expect(readSaved(dir, OTHER_BOOT).sessions).toHaveLength(1);
+    expect(readSaved(dir, OWN).sessions).toHaveLength(1);
+    // 一時ファイルは残らない。
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      [savedFileNameOf(OWN), savedFileNameOf(EARLIER), savedFileNameOf(OTHER_BOOT)].sort(),
+    );
+  });
+
+  // 空になった保存は、ファイルごと消して一覧からも消える。
+  test("a save left with no row goes, file and all", async () => {
+    const dir = tmp("gone-");
+    writeSaved(dir, EARLIER, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T02:30:00Z"));
+    writeSaved(dir, OTHER_BOOT, [{ sid: SID_B, cwd: "/w/b" }], new Date("2026-12-01T00:00:00Z"));
+    const reply = await removeGoneSession(dir, OWN, [], EARLIER, SID_A, silent);
+    expect(reply.saves.map((save) => save.login)).toEqual([OTHER_BOOT]);
+    expect(fs.readdirSync(dir)).toEqual([savedFileNameOf(OTHER_BOOT)]);
+  });
+
+  // ファイルに無い sid・無いログイン・自身のログインは何も変えず、その時の一覧を返す
+  // (ファイルは書き直さない)。同じ sid が別のログインのファイルにあっても、そちらは消さない。
+  test("a sid or a login the file does not have, or the own login, changes nothing", async () => {
+    const dir = tmp("gone-");
+    writeSaved(dir, EARLIER, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T02:30:00Z"));
+    writeSaved(dir, OWN, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T03:00:00Z"));
+    const files = fs.readdirSync(dir).map((name) => {
+      const file = path.join(dir, name);
+      return { file, text: fs.readFileSync(file, "utf-8"), mtime: fs.statSync(file).mtimeMs };
+    });
+    const unchanged = () =>
+      files.every(
+        ({ file, text, mtime }) =>
+          fs.readFileSync(file, "utf-8") === text && fs.statSync(file).mtimeMs === mtime,
+      );
+    const reply = await removeGoneSession(dir, OWN, [], EARLIER, SID_C, silent);
+    expect(reply.saves.map((save) => save.sessions.map((s) => s.sid))).toEqual([[SID_A]]);
+    await removeGoneSession(dir, OWN, [], OTHER_BOOT, SID_A, silent);
+    await removeGoneSession(dir, OWN, [], OWN, SID_A, silent);
+    expect(unchanged()).toBe(true);
+  });
+
+  // 保存が無い時、macOS 以外の時も、エラーにせず空の一覧を返す。
+  test("with no save, or off macOS, the answer is the empty list", async () => {
+    const dir = tmp("gone-");
+    expect(await removeGoneSession(dir, OWN, [], EARLIER, SID_A, silent)).toEqual({
+      ok: true,
+      saves: [],
+    });
+    writeSaved(dir, EARLIER, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T02:30:00Z"));
+    expect(await removeGoneSession(dir, undefined, [], EARLIER, SID_A, silent)).toEqual({
+      ok: true,
+      saves: [],
+    });
+    expect(readSaved(dir, EARLIER).sessions).toHaveLength(1);
+  });
+
+  // 同時に 2 つ消しても、片方の書き直しがもう片方を上書きして行を復活させない。
+  test("two removals at once both take effect", async () => {
+    const dir = tmp("gone-");
+    writeSaved(
+      dir,
+      EARLIER,
+      [
+        { sid: SID_A, cwd: "/w/a" },
+        { sid: SID_B, cwd: "/w/b" },
+        { sid: SID_C, cwd: "/w/c" },
+      ],
+      new Date("2026-12-14T02:30:00Z"),
+    );
+    await Promise.all([
+      removeGoneSession(dir, OWN, [], EARLIER, SID_A, silent),
+      removeGoneSession(dir, OWN, [], EARLIER, SID_B, silent),
+    ]);
+    expect(readSaved(dir, EARLIER).sessions.map((s) => s.sid)).toEqual([SID_C]);
   });
 });
 
 describe("the gone sessions", () => {
-  // 「前のログイン」は自身のログイン以外で最後に書かれたファイル。その中で、今のセッションの
+  // 自身のログイン以外の保存が新しい順 (最後の書き込みの順) に並び、それぞれの中で、今のセッションの
   // どれとも cwd が一致しないものが gone (sid ではなく cwd で比べる: 同じ場所で始め直した
   // セッションは居なくなったものに数えない)。repo / ws は cwd を
   // `repos/<host>/<owner>/<name>/<workspace>` の形で読んだもの。
-  test("the latest other login's sessions whose cwd is not here now", async () => {
+  test("each other login's save, newest first, with its sessions whose cwd is not here now", async () => {
     const dir = tmp("gone-");
     writeSaved(dir, OTHER_BOOT, [{ sid: SID_C, cwd: "/w/old" }], new Date("2026-12-01T00:00:00Z"));
     writeSaved(
@@ -307,7 +472,7 @@ describe("the gone sessions", () => {
       ],
       new Date("2026-12-14T02:30:00Z"),
     );
-    // 自身のログインのファイルは一番新しくても「前のログイン」ではない。
+    // 自身のログインのファイルは一番新しくても含めない。
     writeSaved(dir, OWN, [{ sid: SID_C, cwd: "/w/x" }], new Date("2026-12-14T03:00:00Z"));
     const reply = await goneSessions(
       dir,
@@ -317,26 +482,44 @@ describe("the gone sessions", () => {
     );
     expect(reply).toEqual({
       ok: true,
-      saved_at: "2026-12-14T02:30:00.000Z",
-      sessions: [
-        // last_activity_at の新しい順。
+      saves: [
         {
-          sid: SID_B,
-          cwd: "/w/b",
-          last_activity_at: "2026-12-14T02:00:00Z",
-          model: "m",
-          repo: null,
-          ws: null,
+          login: EARLIER,
+          saved_at: "2026-12-14T02:30:00.000Z",
+          sessions: [
+            // last_activity_at の新しい順。
+            {
+              sid: SID_B,
+              cwd: "/w/b",
+              last_activity_at: "2026-12-14T02:00:00Z",
+              model: "m",
+              repo: null,
+              ws: null,
+            },
+            {
+              sid: SID_A,
+              cwd: "/h/repos/github.com/o/r/main",
+              last_activity_at: "2026-12-14T01:00:00Z",
+              repo: "o/r",
+              ws: "main",
+            },
+          ],
         },
         {
-          sid: SID_A,
-          cwd: "/h/repos/github.com/o/r/main",
-          last_activity_at: "2026-12-14T01:00:00Z",
-          repo: "o/r",
-          ws: "main",
+          login: OTHER_BOOT,
+          saved_at: "2026-12-01T00:00:00.000Z",
+          sessions: [{ sid: SID_C, cwd: "/w/old", repo: null, ws: null }],
         },
       ],
     });
+  });
+
+  // 今のセッションが cwd を全部持っている保存も、居なくなったセッションが 0 件の保存として並ぶ。
+  test("a save whose sessions are all here is listed with none", async () => {
+    const dir = tmp("gone-");
+    writeSaved(dir, EARLIER, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T02:30:00Z"));
+    const reply = await goneSessions(dir, OWN, [peer(SID_B, "/w/a")], silent);
+    expect(reply.saves.map((save) => save.sessions)).toEqual([[]]);
   });
 
   // last_activity_at の無いセッションは、ある (どれだけ古くても) セッションの後に並ぶ。
@@ -352,7 +535,7 @@ describe("the gone sessions", () => {
       new Date("2026-12-14T02:30:00Z"),
     );
     const reply = await goneSessions(dir, OWN, [], silent);
-    expect(reply.sessions.map((s) => s.sid)).toEqual([SID_B, SID_A]);
+    expect(reply.saves[0]?.sessions.map((s) => s.sid)).toEqual([SID_B, SID_A]);
   });
 
   // 保存の形が peers の行そのままになる前のファイル (8 項目だけのもの、name と transcript_path を
@@ -378,37 +561,38 @@ describe("the gone sessions", () => {
     const moved = { ...eight, sid: SID_B, cwd: "/w/b", name: "n", transcript_path: "/t/x.jsonl" };
     const other = { bootsessionuuid: "11111111-1111-4111-8111-111111111111", asid: 1 };
     earlier(savedFileNameOf(other), other, [eight], "2026-12-14T02:00:00.000Z");
-    expect((await goneSessions(dir, OWN, [], silent)).sessions.map((s) => s.sid)).toEqual([SID_A]);
+    expect((await goneSessions(dir, OWN, [], silent)).saves[0]?.sessions.map((s) => s.sid)).toEqual(
+      [SID_A],
+    );
     earlier(savedFileNameOf(other), other, [eight, moved], "2026-12-14T02:00:00.000Z");
     const reply = await goneSessions(dir, OWN, [], silent);
-    expect(reply.sessions.map((s) => [s.sid, s.name, s.transcript_path])).toEqual([
+    expect(reply.saves[0]?.sessions.map((s) => [s.sid, s.name, s.transcript_path])).toEqual([
       [SID_A, undefined, undefined],
       [SID_B, "n", "/t/x.jsonl"],
     ]);
   });
 
-  // 前のログインのファイルが無い (初めてのログイン、ファイルの置き場が無い) と、何も無い。
-  // saved_at も付けない (webui は「記録が無い」と「居なくなったセッションが無い」を分けて出す)。
-  test("with no other login saved there is nothing, and no saved_at", async () => {
+  // 他のログインの保存が無い (初めてのログイン、ファイルの置き場が無い) と、保存の一覧が空
+  // (webui は「記録が無い」と出す)。
+  test("with no other login saved there is no save", async () => {
     const dir = tmp("gone-");
     writeSaved(dir, OWN, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T03:00:00Z"));
-    expect(await goneSessions(dir, OWN, [], silent)).toEqual({ ok: true, sessions: [] });
+    expect(await goneSessions(dir, OWN, [], silent)).toEqual({ ok: true, saves: [] });
     expect(await goneSessions(path.join(dir, "none"), OWN, [], silent)).toEqual({
       ok: true,
-      sessions: [],
+      saves: [],
     });
   });
 
-  // macOS 以外 (自身のログインが無い) では、どれが前のログインか決められないので何も無い。
+  // macOS 以外 (自身のログインが無い) では、どれが他のログインか決められないので何も無い。
   test("off macOS there is nothing", async () => {
     const dir = tmp("gone-");
     writeSaved(dir, EARLIER, [{ sid: SID_A, cwd: "/w/a" }], new Date("2026-12-14T02:30:00Z"));
-    expect(await goneSessions(dir, undefined, [], silent)).toEqual({ ok: true, sessions: [] });
+    expect(await goneSessions(dir, undefined, [], silent)).toEqual({ ok: true, saves: [] });
   });
 
-  // 読めない (形の違う) ファイルは飛ばし、その次に新しいファイルを前のログインとする。
-  // 読めなかったことはログに残す。
-  test("a file that does not read is passed over for the next newest", async () => {
+  // 読めない (形の違う) ファイルは一覧に入れず、読めなかったことはログに残す。
+  test("a file that does not read is left out, and logged", async () => {
     const dir = tmp("gone-");
     writeSaved(dir, OTHER_BOOT, [{ sid: SID_C, cwd: "/w/c" }], new Date("2026-12-01T00:00:00Z"));
     const broken = path.join(dir, savedFileNameOf(EARLIER));
@@ -416,7 +600,7 @@ describe("the gone sessions", () => {
     fs.utimesSync(broken, new Date("2026-12-14T02:30:00Z"), new Date("2026-12-14T02:30:00Z"));
     const warned: string[] = [];
     const reply = await goneSessions(dir, OWN, [], { warn: (msg) => warned.push(msg) });
-    expect(reply.sessions.map((s) => s.sid)).toEqual([SID_C]);
+    expect(reply.saves.map((save) => save.login)).toEqual([OTHER_BOOT]);
     expect(warned).toHaveLength(1);
     expect(warned[0]).toContain(savedFileNameOf(EARLIER));
   });
@@ -447,13 +631,34 @@ describe("the gone_sessions op and the daemon's saves", () => {
       );
       const session = await sessionConn(ctx, SID_C, { cwd: "/w/b" });
       const user = await userConn(ctx);
+      const one = { sid: SID_A, cwd: "/w/a", repo: null, ws: null };
       expect(await user.request({ op: "gone_sessions" })).toEqual({
         ok: true,
-        saved_at: "2026-12-14T02:30:00.000Z",
-        sessions: [{ sid: SID_A, cwd: "/w/a", repo: null, ws: null }],
+        saves: [{ login: EARLIER, saved_at: "2026-12-14T02:30:00.000Z", sessions: [one] }],
       });
       const refused = await session.request({ op: "gone_sessions" });
       expect(refused).toMatchObject({ ok: false, error: { code: "bad_request" } });
+      // 行を消す op (user role のみ): 指定したログインのファイルから sid の行が消え、答えは
+      // 消した後の一覧。居ない sid は何も変えない。空になった保存はファイルごと消える。
+      expect(
+        await session.request({ op: "gone_session_remove", login: EARLIER, sid: SID_A }),
+      ).toMatchObject({ ok: false, error: { code: "bad_request" } });
+      expect(await user.request({ op: "gone_session_remove", login: EARLIER, sid: SID_A })).toEqual(
+        {
+          ok: true,
+          saves: [{ login: EARLIER, saved_at: "2026-12-14T02:30:00.000Z", sessions: [] }],
+        },
+      );
+      expect(readSaved(ctx.daemon.paths.loginSessions, EARLIER).sessions).toEqual([
+        { sid: SID_B, cwd: "/w/b" },
+      ]);
+      expect(
+        await user.request({ op: "gone_session_remove", login: EARLIER, sid: SID_C }),
+      ).toMatchObject({ ok: true });
+      expect(await user.request({ op: "gone_session_remove", login: EARLIER, sid: SID_B })).toEqual(
+        { ok: true, saves: [] },
+      );
+      expect(fs.readdirSync(ctx.daemon.paths.loginSessions)).toEqual([]);
     } finally {
       await stopInProcessDaemon(ctx);
     }

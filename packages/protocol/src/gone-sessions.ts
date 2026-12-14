@@ -1,6 +1,7 @@
-// The sessions that were there in the previous login and are not now
+// The sessions that were there in the other logins and are not now
 // (DR-0082), as schemas (DR-0038): what the daemon saves of its sessions, the
-// op the webui's "Show gones" asks, and its reply. Only the webui reads them
+// ops the webui's "Show gones" asks (the list, and taking a row off), and
+// their replies. Only the webui reads them
 // (user role), and the daemon serves the webui's bundle, so they
 // move no protocol version (protocol-version.ts).
 //
@@ -22,8 +23,9 @@ export const SavedSessionsFileSchema = v.object({
 });
 export type SavedSessionsFile = Output<typeof SavedSessionsFileSchema>;
 
-/** The sessions of the latest saved login other than the daemon's own whose
- * cwd no session the daemon knows now has (DR-0082 §3). User role only. */
+/** The saved logins other than the daemon's own, newest first, each with the
+ * sessions of it whose cwd no session the daemon knows now has (DR-0082 §5).
+ * User role only. */
 export const GoneSessionsRequestSchema = v.object({
   op: v.literal("gone_sessions"),
 });
@@ -41,12 +43,34 @@ export const GoneSessionSchema = v.object({
 });
 export type GoneSession = Output<typeof GoneSessionSchema>;
 
-export const GoneSessionsResponseSchema = v.object({
-  ok: v.literal(true),
-  /** When the sessions of that login were saved. Absent when no other login
-   * has been saved (and off macOS, where the daemon saves nothing). */
-  saved_at: v.optional(v.string()),
+/** One saved login: whose file it is, when it was saved, and the sessions in
+ * it that are gone. */
+export const GoneSaveSchema = v.object({
+  login: LoginIdentitySchema,
+  /** When the sessions of that login were saved. */
+  saved_at: v.string(),
   /** Newest `last_activity_at` first; one without it last. */
   sessions: v.array(GoneSessionSchema),
 });
+export type GoneSave = Output<typeof GoneSaveSchema>;
+
+export const GoneSessionsResponseSchema = v.object({
+  ok: v.literal(true),
+  /** Newest saved first. Empty when no other login has been saved (and off
+   * macOS, where the daemon saves nothing). */
+  saves: v.array(GoneSaveSchema),
+});
 export type GoneSessionsResponse = Output<typeof GoneSessionsResponseSchema>;
+
+/** Take the session `sid` off the saved login `login`'s sessions (DR-0082
+ * §7): the daemon writes that login's file again without its row, and removes
+ * the file when no row is left. A `sid` that file does not have, or a login
+ * with no file, changes nothing. The daemon's own login's file is never
+ * touched. User role only. The reply is the list as `gone_sessions` would
+ * answer it now. */
+export const GoneSessionRemoveRequestSchema = v.object({
+  op: v.literal("gone_session_remove"),
+  login: LoginIdentitySchema,
+  sid: v.pipe(v.string(), v.nonEmpty("Expected the session id")),
+});
+export type GoneSessionRemoveRequest = Output<typeof GoneSessionRemoveRequestSchema>;

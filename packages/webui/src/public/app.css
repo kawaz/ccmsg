@@ -1051,7 +1051,8 @@ select.sidebar-globals-endpoint {
 }
 
 .filter-field-clear,
-.saved-filter-remove {
+.saved-filter-remove,
+.session-gone-remove {
   flex: none;
   background: none;
   border: none;
@@ -1080,20 +1081,23 @@ select.sidebar-globals-endpoint {
   .filter-field-clear {
     min-width: 44px;
   }
-  .saved-filter-remove {
+  .saved-filter-remove,
+  .session-gone-remove {
     min-width: 1.75rem;
   }
 }
 
 .filter-field-clear:hover,
-.saved-filter-remove:hover {
+.saved-filter-remove:hover,
+.session-gone-remove:hover {
   color: var(--fg);
   background: var(--hover-bg, var(--border));
 }
 
 .filter-field-clear:focus-visible,
 .saved-filter-word:focus-visible,
-.saved-filter-remove:focus-visible {
+.saved-filter-remove:focus-visible,
+.session-gone-remove:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -1148,32 +1152,32 @@ select.sidebar-globals-endpoint {
 }
 
 /* hover できない端末 (スマホ) には × を出さない。語は長押しで消す (FilterField)。
+ * Show gones の行の × も同じ (GoneSessions、行の長押しで消す)。
  * 長押しでブラウザの呼び出しメニューや文字の選択が出ないようにする。 */
 @media (hover: none) {
-  .saved-filter-remove {
+  .hover-remove {
     display: none;
   }
-  .saved-filter-word {
+  .saved-filter-word,
+  .session-gone-row {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
   }
 }
 
-/* hover できる端末では、保存した語の × は modifier (:root の data-mod-*、
- * DR-0043 §13) を押している間かフォーカスが当たっている間だけ出す。幅は
- * 変えず (opacity)、隠れている間は押せない。Tab では届き、届いたら出る。 */
+/* hover できる端末では、保存した語の × と Show gones の行の × (どちらも
+ * .hover-remove) は modifier (:root の data-mod-*、DR-0043 §13) を押している間
+ * だけ出す。隠している間は場所を取らない (display: none) ので、出入りでピルや行の
+ * 幅は変わる。 */
 @media (hover: hover) {
-  .saved-filter-remove {
-    opacity: 0;
-    pointer-events: none;
+  .hover-remove {
+    display: none;
   }
-  :root[data-mod-meta] .saved-filter-remove,
-  :root[data-mod-shift] .saved-filter-remove,
-  :root[data-mod-ctrl] .saved-filter-remove,
-  .saved-filter-remove:focus-visible {
-    opacity: 1;
-    pointer-events: auto;
+  :root[data-mod-meta] .hover-remove,
+  :root[data-mod-shift] .hover-remove,
+  :root[data-mod-ctrl] .hover-remove {
+    display: inline-flex;
   }
 }
 
@@ -1264,6 +1268,14 @@ select.sidebar-globals-endpoint {
 
 .session-tree-summary {
   cursor: pointer;
+}
+
+/* Show gones の行の × (DR-0082 §7): 1 行目の右端。押せる当たりは字より広く取る。 */
+.session-gone-remove {
+  margin-inline-start: auto;
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-md);
+  border-radius: 0.25rem;
 }
 
 /* Show gones (GoneSessions.tsx, DR-0082 §6) は #session-list の兄弟で、行の幅と

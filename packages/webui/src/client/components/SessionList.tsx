@@ -966,8 +966,8 @@ export function SessionList({
       </div>
       {/* Below the list of the live sessions, above GLOBALS: the sessions of
        * the previous login that are not here now, asked for when opened
-       * (DR-0082 §6). */}
-      <GoneSessions />
+       * (DR-0082 §6). The quick filter narrows it as it narrows the tree. */}
+      <GoneSessions filter={filter} />
     </>
   );
 }

@@ -255,7 +255,7 @@ import {
   setBookmark,
   type BookmarkStore,
 } from "./bookmarks.ts";
-import { goneSessions, SessionSaver } from "./gone-sessions.ts";
+import { goneSessions, removeGoneSession, SessionSaver } from "./gone-sessions.ts";
 import { createPromptRowsStore, promptRows, type PromptRowsStore } from "./prompt-rows.ts";
 import {
   applyProjectPermission,
@@ -3534,6 +3534,7 @@ const IDENTITY_OPS: ReadonlySet<RequestOp> = new Set<RequestOp>([
   "bookmark_set",
   "bookmark_rows",
   "gone_sessions",
+  "gone_session_remove",
   "prompt_rows",
   "permit_request",
   "comment_reply",
@@ -4998,6 +4999,35 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
           daemon.log,
         ),
       );
+      return;
+    }
+
+    case "gone_session_remove": {
+      // The webui's × on a row of Show gones (DR-0082 §7), for the person
+      // only: the row goes off the previous login's file.
+      if (conn.identity?.role !== "user") {
+        sendErr(conn, ErrorCode.bad_request, "op 'gone_session_remove' requires user role");
+        return;
+      }
+      try {
+        send(
+          conn,
+          await removeGoneSession(
+            daemon.paths.loginSessions,
+            daemon.login.own,
+            currentPeers(daemon),
+            req.login,
+            req.sid,
+            daemon.log,
+          ),
+        );
+      } catch (e) {
+        sendErr(
+          conn,
+          ErrorCode.state_not_writable,
+          `login-sessions: not written: ${e instanceof Error ? e.message : "unknown error"}`,
+        );
+      }
       return;
     }
 

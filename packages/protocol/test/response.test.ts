@@ -266,25 +266,68 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
   say_read: [{ ok: true, ids: ["toolu_01"] }],
   bookmark_set: [{ ok: true }],
   gone_sessions: [
-    { ok: true, sessions: [] },
+    { ok: true, saves: [] },
     {
       ok: true,
-      saved_at: "2026-12-14T01:00:00.000Z",
-      sessions: [
+      saves: [
         {
-          sid: SID,
-          name: "n",
-          cwd: "/home/u/repos/github.com/o/r/main",
-          repo: "o/r",
-          ws: "main",
-          last_activity_at: "2026-12-14T00:59:00.000Z",
-          context_used: 0.53,
-          kind: "interactive",
-          status: "idle",
-          model: "claude-fable-5-2",
-          effort: "high",
+          login: { bootsessionuuid: "F43D1F64-B0CE-4F28-B399-0D881D03E2F0", asid: 100005 },
+          saved_at: "2026-12-14T01:00:00.000Z",
+          sessions: [
+            {
+              sid: SID,
+              name: "n",
+              cwd: "/home/u/repos/github.com/o/r/main",
+              repo: "o/r",
+              ws: "main",
+              last_activity_at: "2026-12-14T00:59:00.000Z",
+              context_used: 0.53,
+              kind: "interactive",
+              status: "idle",
+              model: "claude-fable-5-2",
+              effort: "high",
+            },
+            { sid: SID, cwd: "/tmp/x", repo: null, ws: null },
+          ],
         },
-        { sid: SID, cwd: "/tmp/x", repo: null, ws: null },
+        {
+          login: { bootsessionuuid: "0A6C2B4E-1D3F-4A5B-8C7D-9E0F1A2B3C4D", asid: 100010 },
+          saved_at: "2026-12-13T01:00:00.000Z",
+          sessions: [],
+        },
+      ],
+    },
+  ],
+  gone_session_remove: [
+    { ok: true, saves: [] },
+    {
+      ok: true,
+      saves: [
+        {
+          login: { bootsessionuuid: "F43D1F64-B0CE-4F28-B399-0D881D03E2F0", asid: 100005 },
+          saved_at: "2026-12-14T01:00:00.000Z",
+          sessions: [
+            {
+              sid: SID,
+              name: "n",
+              cwd: "/home/u/repos/github.com/o/r/main",
+              repo: "o/r",
+              ws: "main",
+              last_activity_at: "2026-12-14T00:59:00.000Z",
+              context_used: 0.53,
+              kind: "interactive",
+              status: "idle",
+              model: "claude-fable-5-2",
+              effort: "high",
+            },
+            { sid: SID, cwd: "/tmp/x", repo: null, ws: null },
+          ],
+        },
+        {
+          login: { bootsessionuuid: "0A6C2B4E-1D3F-4A5B-8C7D-9E0F1A2B3C4D", asid: 100010 },
+          saved_at: "2026-12-13T01:00:00.000Z",
+          sessions: [],
+        },
       ],
     },
   ],

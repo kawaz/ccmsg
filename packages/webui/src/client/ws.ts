@@ -20,6 +20,7 @@ import type {
   CommentAddAnchor,
   DaemonFrame,
   ErrorResponse,
+  LoginIdentity,
   ParseFailure,
   PermitGrantedItem,
   PermitItemKind,
@@ -230,6 +231,9 @@ export interface WsHandle {
   /** The sessions of the previous macOS login that are not here now
    * (DR-0082): what the sidebar's Show gones lists, asked each time it opens. */
   goneSessions(): Promise<ReplyOf<"gone_sessions">>;
+  /** Take one session off a saved login's sessions (DR-0082 §7); the reply is
+   * the list as it is then. */
+  goneSessionRemove(login: LoginIdentity, sid: string): Promise<ReplyOf<"gone_session_remove">>;
   /** List a directory under a connected session's cwd (DR-0008 fs_list, "" / absent = root). */
   fsList(sid: string, path?: string): Promise<ReplyOf<"fs_list">>;
   /** Read a file under a connected session's cwd (DR-0008 fs_read). */
@@ -1453,6 +1457,7 @@ export function createWsClient(
     bookmarkSet: (sid, uuid, on) => send({ op: "bookmark_set", sid, uuid, on }),
     bookmarkRows: (sid) => send({ op: "bookmark_rows", sid }),
     goneSessions: () => send({ op: "gone_sessions" }),
+    goneSessionRemove: (login, sid) => send({ op: "gone_session_remove", login, sid }),
     promptRows: (sid, since) =>
       send({ op: "prompt_rows", sid, ...(since !== undefined ? { since } : {}) }),
     permitRead: (ids) => send({ op: "permit_read", ids: [...ids] }),

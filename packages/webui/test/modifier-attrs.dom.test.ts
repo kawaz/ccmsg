@@ -75,15 +75,14 @@ describe("watchModifiers", () => {
   });
 });
 
-describe("saved word × in app.css", () => {
+describe("hover-remove × in app.css (the kept words' ×, and Show gones' rows' ×)", () => {
   const css = readFileSync(new URL("../src/public/app.css", import.meta.url), "utf8");
-  const from = css.indexOf("@media (hover: hover) {\n  .saved-filter-remove");
+  const from = css.indexOf("@media (hover: hover) {\n  .hover-remove");
   const block = css.slice(from, css.indexOf("\n}\n", from));
 
-  test("hidden only where hover exists, keeping its width", () => {
-    expect(block).toContain("opacity: 0;");
-    expect(block).toContain("pointer-events: none;");
-    expect(block).not.toMatch(/display:\s*none|visibility:\s*hidden/);
+  test("hidden where hover exists without taking any room", () => {
+    expect(block).toContain("display: none;");
+    expect(block).not.toMatch(/opacity|visibility:\s*hidden|pointer-events/);
   });
 
   test("not drawn at all where nothing hovers", () => {
@@ -91,10 +90,11 @@ describe("saved word × in app.css", () => {
     expect(css.slice(none, css.indexOf("\n}\n", none))).toContain("display: none;");
   });
 
-  test("shown by any modifier attribute or by focus", () => {
+  test("shown by any modifier attribute, and not by focus", () => {
     for (const name of ["meta", "shift", "ctrl"]) {
-      expect(block).toContain(`:root[data-mod-${name}] .saved-filter-remove`);
+      expect(block).toContain(`:root[data-mod-${name}] .hover-remove`);
     }
-    expect(block).toContain(".saved-filter-remove:focus-visible");
+    expect(block).toContain("display: inline-flex;");
+    expect(block).not.toContain("focus");
   });
 });

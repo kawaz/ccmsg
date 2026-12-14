@@ -18,6 +18,7 @@ import { AUTO_MODE_ENTRY_MAX_LENGTH } from "../src/project-auto-mode.ts";
 import { PROTOCOL_VERSION, UNANNOUNCED_PROTOCOL_MAJOR } from "../src/version.ts";
 
 const SID = "11111111-2222-4333-8444-555555555555";
+const LOGIN = { bootsessionuuid: "F43D1F64-B0CE-4F28-B399-0D881D03E2F0", asid: 100005 };
 const DRAFT_ID = "0f8d2c1e-6a3b-4c5d-8e9f-0a1b2c3d4e5f";
 
 const line = (value: object): string => JSON.stringify(value);
@@ -108,6 +109,15 @@ const SAMPLES: { readonly [Op in RequestOp]: OpSamples<Op> } = {
     bad: [{ op: "bookmark_rows" }, { op: "bookmark_rows", sid: "" }],
   },
   gone_sessions: { ok: { op: "gone_sessions" }, bad: [] },
+  gone_session_remove: {
+    ok: { op: "gone_session_remove", login: LOGIN, sid: SID },
+    bad: [
+      { op: "gone_session_remove", login: LOGIN },
+      { op: "gone_session_remove", sid: SID },
+      { op: "gone_session_remove", login: LOGIN, sid: "" },
+      { op: "gone_session_remove", login: { bootsessionuuid: "u" }, sid: SID },
+    ],
+  },
   prompt_rows: {
     ok: { op: "prompt_rows", sid: SID, since: "2026-11-22T01:00:00.000Z" },
     bad: [

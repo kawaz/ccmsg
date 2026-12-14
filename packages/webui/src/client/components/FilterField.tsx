@@ -26,6 +26,7 @@ import { useCallback, useRef } from "preact/hooks";
 import { useSyncExternalStore } from "preact/compat";
 import { shouldSendOnKeyDown } from "./composer-keydown.ts";
 import { keepsFocusOf } from "./compose-focus.ts";
+import { confirmRemoveOnLongTouch } from "../hover-remove.ts";
 import {
   canSaveFilter,
   removeSavedFilter,
@@ -80,8 +81,10 @@ export function FilterField({
   /** A long touch on a kept word (`contextmenu` where nothing hovers) asks
    * before taking it off the list. */
   const askRemove = (word: string) => {
-    if (!window.matchMedia("(hover: none)").matches || savedId === null) return;
-    if (window.confirm(`保存した語「${word}」を消しますか?`)) removeSavedFilter(savedId, word);
+    if (savedId === null) return;
+    if (confirmRemoveOnLongTouch(`保存した語「${word}」を消しますか?`)) {
+      removeSavedFilter(savedId, word);
+    }
   };
 
   /** After a press from the keyboard on a control that the press takes away,
@@ -163,7 +166,7 @@ export function FilterField({
               </button>
               <button
                 type="button"
-                class="saved-filter-remove"
+                class="saved-filter-remove hover-remove"
                 aria-label={`${word} を保存から消す`}
                 onPointerDown={keepFocus}
                 onClick={(e) => {
