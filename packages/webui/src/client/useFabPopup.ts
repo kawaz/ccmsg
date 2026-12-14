@@ -117,10 +117,11 @@ export function useFabPopup(blocked: boolean, onClose?: () => void): FabPopup {
       closePanel();
     };
     // listener 装着は次 macrotask に defer する。
-    // FAB クリックで open=true になった直後、Preact が commit 途中で useEffect を同期実行する
-    // ケース (`useFabPanelPositionLink` の `useLayoutEffect` 経由の state 更新等) があり、
-    // 同じ click イベントの bubbling 中に document click listener が装着されると
-    // FAB クリック自体を「外側クリック」と誤判定して即閉じてしまう。
+    // FAB をドラッグで動かした後に FAB を押して開くと、`useFabPanelPositionLink` の
+    // `useLayoutEffect` がパネルの位置を state に書き、Preact はその再描画の中で
+    // この effect を同期で実行する。同じ click の bubbling 中に document click
+    // listener が装着され、FAB クリック自体を「外側クリック」と誤判定して即閉じる
+    // (Chromium と WebKit で、装着をその場で行うと開かないことを確かめた)。
     // `setTimeout(0)` で開閉トリガーの click が完全に終わってから装着する。
     let attached = false;
     const timer = setTimeout(() => {
