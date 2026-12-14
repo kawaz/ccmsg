@@ -9,10 +9,16 @@
 // 並ぶもの (ツールバー、TL の下のパネル等) の伸び縮みも追う。子が入れ替わった
 // 時 (条件付き描画) は MutationObserver で見る先を付け替え、その場でも書き
 // 直す。手放すのはユーザが自分で動かした
-// 時 (wheel / touch / pointer / キー。プログラムからのスクロールはこれらを
-// 出さない)、別の位置を覚えた時、要素で決めた位置ならその要素が DOM から
-// 外れた時。時間で区切らないので、いつ伸びても追い、ユーザの操作とは競合
-// しない。
+// 時、別の位置を覚えた時、要素で決めた位置ならその要素が DOM から外れた時。
+// ユーザが動かしたことは 2 つで知る: scroller に来る wheel / touch / pointer /
+// キー (プログラムからのスクロールはこれらを出さない。smooth で動いている途中
+// もこれで止める) と、scroll の時に scroller が保持の置いた位置より狙う位置から
+// 遠ざかっていること (フォーカスが scroller の外にある時のキー操作、ページ内
+// 検索、支援技術のスクロールは前者を scroller に出さない)。書き直しの前に
+// ブラウザの scroll anchoring が伸びた中身に合わせて動かす分は狙う位置へ近づく
+// 向きなので数えない (Chromium と WebKit で、伸びた後の scroll が書き直しより
+// 先に来ることがある)。時間で区切らないので、いつ伸びても追い、ユーザの操作
+// とは競合しない。
 //
 // 動かし方 (DR-0056、scroll-motion.ts): 位置を覚えた最初の 1 回は、ユーザの
 // 操作が起点 ("user") ならブラウザ標準の smooth、機械的 ("machine") なら一瞬。
@@ -37,19 +43,25 @@
 //
 // Design rationale: 末尾追従を CSS の scroll anchoring (`overflow-anchor`、
 // 末尾に置いた 1px の anchor 要素を選ばせる技法) だけで済ませない。Safari は
-// 27 まで scroll anchoring を持たず、この UI の利用者の iOS / macOS Safari の
-// 多くで効かない。ResizeObserver はどの対象ブラウザでも同じに動く。読書中
+// 26 まで scroll anchoring を持たず (27 から)、この UI は Safari 26 でも動かす
+// (`scrollend` を持たない Safari 26.1 までの代わりの動き、下記)。ResizeObserver はどの対象ブラウザでも同じに動く。読書中
 // (= 何も保っていない時) に上の内容が伸びた場合の位置の維持は、ブラウザの
 // 既定 (`overflow-anchor: auto`) の scroll anchoring に任せる。
 import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { scrollBehaviorFor, type ScrollCause } from "./scroll-motion.ts";
 
 /** ユーザ自身の操作だけが出すイベント。scrollbar のドラッグは pointerdown で
- * 拾う。 */
-const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+ * 拾う。読み手が自分で動かしたかを scroller のイベントで知る所 (保持、
+ * useStickToBottom) はこの組を使う。 */
+export const USER_SCROLL_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
 
 /** 狙った位置に着いたとみなす差 (px)。scrollTop は小数になりうる。 */
 const SETTLED_PX = 1;
+
+/** 保持の外で遠ざけられたとみなす差 (px)。WebKit は scrollTop を整数に丸めて
+ * 返すので、保持が置いた直後に読み直した値と次の scroll の時の値が、誰も
+ * 動かしていなくても 1px ずれる (実測)。 */
+const MOVED_PX = 2;
 
 export interface ScrollHold {
   /** 末尾へ寄せ、手放すまで末尾に留める。 */
@@ -103,6 +115,9 @@ class ScrollHolder implements ScrollHold {
   private flight: { top: number; from: number; moved: boolean } | null = null;
   /** 動き終わりを確かめる frame の予約。 */
   private settleFrame: number | null = null;
+  /** 保持が一瞬の書き込みで置いた scrollTop (書いた後に読み直した値)。smooth で
+   * 動いている間と、何も保っていない間は null。 */
+  private placedAt: number | null = null;
 
   attach(scroller: HTMLElement | null): void {
     if (scroller === this.scroller) return;
@@ -146,6 +161,7 @@ class ScrollHolder implements ScrollHold {
     this.childList?.disconnect();
     this.childList = null;
     this.endFlight();
+    this.placedAt = null;
     this.scroller = null;
   }
 
@@ -162,10 +178,12 @@ class ScrollHolder implements ScrollHold {
     const destination = clampTop(scroller, top);
     if (smooth && Math.abs(destination - scroller.scrollTop) >= SETTLED_PX) {
       this.flight = { top: destination, from: scroller.scrollTop, moved: false };
+      this.placedAt = null;
       scroller.scrollTo({ top, behavior: "smooth" });
       return;
     }
     scroller.scrollTo({ top, behavior: "instant" });
+    this.placedAt = scroller.scrollTop;
   }
 
   private readonly reapply = (): void => {
@@ -204,6 +222,18 @@ class ScrollHolder implements ScrollHold {
     const flight = this.flight;
     if (scroller && flight && Math.abs(scroller.scrollTop - flight.from) >= SETTLED_PX) {
       flight.moved = true;
+    }
+    // 保持の置いた位置より、今置くはずの位置から遠ざかっている: 保持の外
+    // (ユーザ) が動かした。置くはずの位置へ近づく動き (書き直しの前に、伸びた
+    // 中身に合わせてブラウザの scroll anchoring が動かした分) は数えない。
+    const place = this.place;
+    const placedAt = this.placedAt;
+    if (!scroller || !place || placedAt === null || flight) return;
+    const top = place(scroller);
+    if (top === null) return;
+    const target = clampTop(scroller, top);
+    if (Math.abs(scroller.scrollTop - target) >= Math.abs(placedAt - target) + MOVED_PX) {
+      this.release();
     }
   };
 
@@ -262,6 +292,7 @@ class ScrollHolder implements ScrollHold {
 
   readonly release = (): void => {
     this.place = null;
+    this.placedAt = null;
     this.stop();
   };
 

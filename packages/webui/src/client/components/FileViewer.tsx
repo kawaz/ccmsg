@@ -112,6 +112,7 @@ import { FileQuoteMarks, type FileView } from "./FileComments.tsx";
 import { QUOTABLE_CLASS, quotableAttributes } from "../quotable.ts";
 import { SessionCommentsContext } from "./timeline/comment-context.ts";
 import { fileAnchorPathOf } from "../file-comment.ts";
+import { useScrollHold } from "../useScrollHold.ts";
 
 /** The markdown preview of a file: the document with its outline and section
  * folds, gone to the place the URL names (`…/files?path=…#q1`). The URL's
@@ -1220,6 +1221,13 @@ export function FileViewer({
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const scroller = (): HTMLElement | null =>
     viewerRef.current?.querySelector<HTMLElement>(VIEWER_SCROLLER_SELECTOR) ?? null;
+  // 戻ってきた時の位置を保つ (下の復元)。中身の要素は表示の切り替えで差し替わる
+  // ので、commit のたびにその時の要素へ付け直す。
+  const viewerHold = useScrollHold({
+    get current() {
+      return scroller();
+    },
+  });
   // 「離れる直前」= navigate イベントの発火時に、まだ現在の entry が
   // currentEntry である間に記録する (navigation.ts が intercept の前に
   // BEFORE_NAVIGATION_EVENT を投げる)。
@@ -1260,26 +1268,24 @@ export function FileViewer({
     const target = resolveViewerScrollTop(readViewerScroll(key), path, hasLineRange);
     if (target === null) return;
     restoredRef.current = true;
-    // `.viewer-preview` は scroll-behavior: smooth。復元は移動ではなく初期
-    // 位置なので instant で当てる。
-    const jump = () => el.scrollTo({ top: target, behavior: "instant" });
-    jump();
-    // markdown preview は画像や埋め込みの読み込みで後から高さが伸びる。伸びる
-    // 前の代入は末尾側でクランプされるので、1 回で終わりにすると「ちょっと
-    // 足りない位置」に着地する。高さ変化を ResizeObserver で拾って当て直し、
-    // ユーザが自分でスクロールし始めたら即座に手を引く (= 操作を奪わない)。
-    // 監視対象はスクローラ自身ではなく中身 — スクローラのボックスは伸びない
-    // ので resize が来ない。
-    const observer = new ResizeObserver(jump);
-    for (const child of el.children) observer.observe(child);
-    const release = () => observer.disconnect();
-    const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-    for (const type of events) el.addEventListener(type, release, { passive: true });
-    return () => {
-      observer.disconnect();
-      for (const type of events) el.removeEventListener(type, release);
-    };
-  }, [path, filePath, file?.status, content, viewMode, hasLineRange, selectedStart, selectedEnd]);
+    // 復元は移動ではなく初期位置なので一瞬で当てる (保持の既定、`.viewer-preview`
+    // の scroll-behavior: smooth に依らない)。markdown preview は画像や埋め込みの
+    // 読み込みで後から高さが伸び、伸びる前の代入は末尾側でクランプされるので、
+    // 保持 (useScrollHold) で中身が伸び縮みするたびに当て直し、読み手が自分で
+    // 動かしたら手放す。保つ「要素」は中身の要素そのもので、位置は記録した値。
+    viewerHold.toElement(el, () => target);
+    return () => viewerHold.release();
+  }, [
+    path,
+    filePath,
+    file?.status,
+    content,
+    viewMode,
+    hasLineRange,
+    selectedStart,
+    selectedEnd,
+    viewerHold,
+  ]);
   useEffect(() => {
     if (!highlightEligible || content === undefined || !lang || !path) return;
     let cancelled = false;

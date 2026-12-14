@@ -28,7 +28,7 @@
 // 付近に見え、そこで追従すると押した移動を打ち消す。⤓ で末尾へ動いている途中に
 // 追記が来ても、行き先を保つのは保持の側で、動き終わりに伸びた末尾へ置き直す。
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
-import type { ScrollHold } from "../../useScrollHold.ts";
+import { USER_SCROLL_EVENTS, type ScrollHold } from "../../useScrollHold.ts";
 import { useEffectEvent } from "../../useEffectEvent.ts";
 import { classifyEndChange, type EndMark } from "./transcript-end.ts";
 
@@ -107,22 +107,17 @@ export function useStickToBottom({
       });
     };
     // 読み手自身のスクロール操作だけを拾う (programmatic scroll はこれらの
-    // イベントを発火しない — useScrollHold が保持を手放す判定と同じ考え方)。
-    // スクロールバーのドラッグは wheel も touch も出さないので mousedown で拾う。
-    // バルーンのクリックでも発火するが、click は mousedown の後なので、
+    // イベントを発火しない)。組は保持が手放す判定と同じ (USER_SCROLL_EVENTS)。
+    // バルーンのクリックやタップでも発火するが、click は pointerdown の後なので、
     // クリックでの位置の選択が数え直しを最後に効かせる。
     const onIntent = () => reportUserScrollIntent();
     scroller.addEventListener("scroll", onScroll, { passive: true });
-    scroller.addEventListener("wheel", onIntent, { passive: true });
-    scroller.addEventListener("touchmove", onIntent, { passive: true });
-    scroller.addEventListener("keydown", onIntent);
-    scroller.addEventListener("mousedown", onIntent);
+    for (const type of USER_SCROLL_EVENTS) {
+      scroller.addEventListener(type, onIntent, { passive: true });
+    }
     return () => {
       scroller.removeEventListener("scroll", onScroll);
-      scroller.removeEventListener("wheel", onIntent);
-      scroller.removeEventListener("touchmove", onIntent);
-      scroller.removeEventListener("keydown", onIntent);
-      scroller.removeEventListener("mousedown", onIntent);
+      for (const type of USER_SCROLL_EVENTS) scroller.removeEventListener(type, onIntent);
     };
     // content は listener を付けるきっかけとしてだけ deps に入れる (中身は
     // 読まない)。読み込み中は scroller が描かれていないので、読み込みが届いて
