@@ -105,6 +105,7 @@ const TWO: GoneSessionsResponse = {
   sessions: [
     {
       sid: SID_A,
+      name: "fix the build",
       cwd: "/h/repos/github.com/alice/app/feature",
       repo: "alice/app",
       ws: "feature",
@@ -145,14 +146,33 @@ describe("Show gones", () => {
     expect(first?.querySelector("a")?.getAttribute("href")).toBe(`/s/${SID_A}`);
     expect(first?.querySelector(".session-line1-repo")?.textContent).toBe("alice/app");
     expect(first?.querySelector(".session-line1-ws")?.textContent).toBe("@feature");
+    expect(first?.querySelector(".session-line2 .session-title")?.textContent).toBe(
+      "fix the build",
+    );
     expect(first?.querySelector(".session-model")?.textContent).toBe("fable/high");
     expect(first?.querySelector(".session-sid")?.textContent).toBe("aaaaaaaa");
     expect(first?.querySelector(".session-idle")?.textContent).toMatch(/^3m/u);
     expect(second?.querySelector("a")?.getAttribute("href")).toBe(`/s/${SID_B}`);
     expect(second?.querySelector(".session-title")?.textContent).toBe("scratch");
+    expect(second?.querySelector(".session-line2")).toBeNull();
     expect(second?.querySelector(".session-cwd")?.textContent).toBe("/w/scratch");
     expect(second?.querySelector(".session-badge-bg")).not.toBeNull();
     expect(fold.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  // 名前のある repo の無い行は、1 行目の見出しに cwd の最後の段の代わりに名前を出す (cwd は 4 行目のまま)。
+  test("a named session outside the layout is headed by its name", async () => {
+    const { root, asks } = await mount();
+    const fold = goneFold(root);
+    await setOpen(fold, true);
+    await answer(asks[0], {
+      ok: true,
+      saved_at: TWO.saved_at,
+      sessions: [{ sid: SID_B, name: "my name", cwd: "/w/scratch", repo: null, ws: null }],
+    });
+    const row = fold.querySelector("li.session-row");
+    expect(row?.querySelector(".session-title")?.textContent).toBe("my name");
+    expect(row?.querySelector(".session-cwd")?.textContent).toBe("/w/scratch");
   });
 
   // 閉じても聞かず、開き直すたびに聞き直す (押した時点の一覧を出す)。聞き直している間は

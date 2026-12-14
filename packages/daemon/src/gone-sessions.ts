@@ -25,7 +25,6 @@ import {
   type LoginIdentity,
   type PeerInfo,
   parseWith,
-  type SavedSession,
   type SavedSessionsFile,
   SavedSessionsFileSchema,
   sameLogin,
@@ -56,20 +55,6 @@ export function savedFileNameOf(login: LoginIdentity): string {
 }
 
 const SavedSessionsTextSchema = jsonText(SavedSessionsFileSchema);
-
-/** One session's saved fields, from its peers row. */
-export function savedSessionOf(peer: PeerInfo): SavedSession {
-  return {
-    sid: peer.sid,
-    cwd: peer.cwd,
-    ...(peer.last_activity_at !== undefined ? { last_activity_at: peer.last_activity_at } : {}),
-    ...(peer.context_used !== undefined ? { context_used: peer.context_used } : {}),
-    ...(peer.kind !== undefined ? { kind: peer.kind } : {}),
-    ...(peer.status !== undefined ? { status: peer.status } : {}),
-    ...(peer.model !== undefined ? { model: peer.model } : {}),
-    ...(peer.effort !== undefined ? { effort: peer.effort } : {}),
-  };
-}
 
 export interface SessionSaverDeps {
   /** `<stateDir>/login-sessions`. */
@@ -141,7 +126,7 @@ export class SessionSaver {
       const saved: SavedSessionsFile = {
         login: own,
         saved_at: now.toISOString(),
-        sessions: this.#deps.peers().map(savedSessionOf),
+        sessions: [...this.#deps.peers()],
       };
       const file = path.join(this.#deps.dir, savedFileNameOf(own));
       // A login that has had no session yet gets no file: an empty one would
@@ -250,7 +235,7 @@ async function previousSave(
 }
 
 /** `last_activity_at` in ms, the oldest possible when there is none. */
-function activityMs(session: SavedSession): number {
+function activityMs(session: PeerInfo): number {
   const at =
     session.last_activity_at === undefined ? Number.NaN : Date.parse(session.last_activity_at);
   return Number.isFinite(at) ? at : Number.MIN_SAFE_INTEGER;

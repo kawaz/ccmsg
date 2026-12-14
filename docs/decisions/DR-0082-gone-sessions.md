@@ -1,6 +1,6 @@
 # DR-0082: daemon がログインごとにセッションの一覧を保存し、前のログインに居て今は居ないセッションをサイドバーの Show gones で見せる
 
-- Status: Accepted (2026-12-14、kawaz 指示) — ✅ 実装済み (protocol: `gone-sessions.ts` の `SavedSessionSchema` / `SavedSessionsFileSchema` / `GoneSessionsRequestSchema` / `GoneSessionsResponseSchema`、`paths.ts` の `loginSessions`。daemon: `gone-sessions.ts` の `SessionSaver` / `goneSessions` / `removeOldSaves`、`server.ts` の `Daemon.sessionSaver`・`maybeBroadcastPeers` からの `note`・op `gone_sessions`。webui: `components/GoneSessions.tsx`、`components/session-row-parts.tsx`、`ws.ts` の `goneSessions`、app.css の `.session-gone-fold`)
+- Status: Accepted (2026-12-14、kawaz 指示) — ✅ 実装済み (protocol: `gone-sessions.ts` の `SavedSessionsFileSchema` / `GoneSessionsRequestSchema` / `GoneSessionsResponseSchema`、`paths.ts` の `loginSessions`。daemon: `gone-sessions.ts` の `SessionSaver` / `goneSessions` / `removeOldSaves`、`server.ts` の `Daemon.sessionSaver`・`maybeBroadcastPeers` からの `note`・op `gone_sessions`。webui: `components/GoneSessions.tsx`、`components/session-row-parts.tsx`、`ws.ts` の `goneSessions`、app.css の `.session-gone-fold`)
 - Date: 2026-12-14
 
 ## Context
@@ -57,9 +57,9 @@ kawaz の指示 (2026-12-14、手元のスクリプトの名前は伏せた):
 
 - `<stateDir>/login-sessions/<bootsessionuuid>.<asid>.json` (`Paths.loginSessions`)。ログインは daemon 自身のログイン ([DR-0074](./DR-0074-macos-login-identity.md) §8)。daemon は新しいログインで起動し直される (同 §10) ので、daemon 自身のログインは利用者のログインと一致する。同じログインの間の daemon の起動し直し (版の更新) では同じファイルに書く
 - state dir に置く: bookmarks.json など daemon が書いて持ち続ける記録と同じ置き場。data dir は利用者に渡すために書くもの (dump) の置き場
-- 中身は `{ login, saved_at, sessions }` の 1 つの JSON (`SavedSessionsFileSchema`)。`sessions` の各要素は peers の行の `sid`・`cwd`・`last_activity_at`・`context_used`・`kind`・`status`・`model`・`effort` (`SavedSessionSchema`)。行に無い項目は書かない。`context_used` は peers の行と同じ割合 (0.53 が 53 %) のまま書く
+- 中身は `{ login, saved_at, sessions }` の 1 つの JSON (`SavedSessionsFileSchema`)。`sessions` の各要素は、daemon が持っている peers の行 (`PeerInfo`、`ccmsg peers` が返す各セッションの行) をそのまま書いたもので、削る・加工する処理は無い。スキーマは `PeerInfoSchema` をそのまま使い、保存用に二重に定義しない。人が見るものではなく daemon が保存して読み返すだけなので、`ccmsg peers` の表示用に削った形に合わせない
 - 書き方は一時ファイルに書いて rename する (bookmarks.json と同じ)。保存は 1 つずつ順に行う
-- 読む時は `SavedSessionsFileSchema` に通す。読めないファイルはログに書いて飛ばす
+- 読む時は `SavedSessionsFileSchema` に通す。読めないファイルはログに書いて飛ばす。`PeerInfoSchema` の必須項目は `sid` と `cwd` だけなので、peers の行の一部の項目だけを書いたファイルも同じ読み取りで読める (緩める箇所は無い)
 
 ### 4. 古いファイルの消し方
 
@@ -70,7 +70,7 @@ kawaz の指示 (2026-12-14、手元のスクリプトの名前は伏せた):
 
 - 「前のログイン」は、daemon 自身のログイン以外のファイルのうち mtime が最も新しく、読めるもの
 - gone は、前のログインのセッションのうち、daemon が今知っているセッションのどれとも `cwd` が一致しないもの。sid ではなく cwd で比べる (同じ場所で始め直したセッションは居なくなったものに数えない。所有者のスクリプトと同じ)
-- op `gone_sessions` (user role のみ) は `{ ok, saved_at?, sessions }` を返す。`sessions` は gone のセッションに、cwd を `repos/<host>/<owner>/<name>/<workspace>` の形で読んだ `repo` / `ws` (Session Search の hit と同じ読み方、`deriveRepoLocation`) を足したもので、`last_activity_at` の新しい順 (無いものは最後)。`saved_at` は前のログインのファイルの保存時刻で、前のログインのファイルが無ければ付けない。macOS 以外は常に空
+- op `gone_sessions` (user role のみ) は `{ ok, saved_at?, sessions }` を返す。`sessions` は gone のセッションの peers の行に、cwd を `repos/<host>/<owner>/<name>/<workspace>` の形で読んだ `repo` / `ws` (Session Search の hit と同じ読み方、`deriveRepoLocation`) を足したもので、`last_activity_at` の新しい順 (無いものは最後)。`saved_at` は前のログインのファイルの保存時刻で、前のログインのファイルが無ければ付けない。macOS 以外は常に空
 - webui のみが読む op なので protocol の版は動かさない (`protocol-version.ts`)
 
 ### 6. webui の Show gones
@@ -78,7 +78,7 @@ kawaz の指示 (2026-12-14、手元のスクリプトの名前は伏せた):
 - SESSIONS の、生きているセッションの一覧 (`#session-list`。通常のセッションの木と Non-interactive が最後にある) のすぐ下、GLOBALS の上に、開閉できる「Show gones」(`<details>`) を置く。一覧の中には入れない (クイックフィルタが絞るのは生きているセッションで、居なくなったセッションは対象にしない)。行の幅と横スクロールは一覧と同じにする
 - 読み込みのたびに閉じている (開閉の状態を保存しない)
 - 開いた時に `gone_sessions` を 1 回聞き、答えを出す。閉じても聞かない。開き直すたびに聞き直し、答えを待つ間は前の答えを出したままにする (初回は「読み込み中…」)。閉じて開き直した後に届いた前の問い合わせの答えは出さない。接続時の push や購読には載せない
-- 各行は通常のセッションの木の行と同じ部品で描く: 1 行目に `repo@ws` (無ければ cwd の最後の段)、3 行目に最後の活動からの時間・model/effort・sid の先頭、repo も ws も無い行は 4 行目に cwd。`kind` が background のセッションには木の行と同じ `bg` の印。context の使用率と `status` は出さない (見分けるのに要らない)
+- 各行は通常のセッションの木の行と同じ部品で描く: 1 行目に `repo@ws` (無ければ、名前があれば名前、無ければ cwd の最後の段)、`repo@ws` がありセッションに名前 (`name`) があれば 2 行目にその名前、3 行目に最後の活動からの時間・model/effort・sid の先頭、repo も ws も無い行は 4 行目に cwd。`kind` が background のセッションには木の行と同じ `bg` の印。context の使用率と `status` は出さない (見分けるのに要らない)
 - 各行はそのセッションの画面 (`/s/<sid>`、木の行と同じ行き先) へのリンクで、行のどこを押しても開く。行にボタンは置かない。起動し直す・resume する等は、その画面の Status タブで行う
 - 前のログインの記録が無い時は「前のログインの記録はありません」、居なくなったセッションが無い時は「居なくなったセッションはありません」、問い合わせが断られた・届かなかった時はその理由を出す
 - 開閉は中身の高さを 0 と auto の間で 180ms ease-out で補間する (`::details-content` と `interpolate-size`)。見出しは中身の上にあり、開く時は下へ伸びるだけなので見出しは動かない。対応しないブラウザと、動きを減らす設定では即時に切り替わる

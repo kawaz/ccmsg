@@ -28,8 +28,9 @@ type GoneState =
   | { readonly state: "failed"; readonly msg: string };
 
 /** One gone session, drawn as a row of the tree is drawn (SessionList's
- * SessionRowItem): `repo@ws` (or the cwd's last segment and the whole cwd),
- * the time since its last activity, its model/effort and its sid. */
+ * SessionRowItem): `repo@ws` (or the session's name, else the cwd's last
+ * segment, and the whole cwd), the session's name under `repo@ws` when it has
+ * one, the time since its last activity, its model/effort and its sid. */
 function GoneSessionRow({ session }: { session: GoneSession }) {
   const hasRepoWs = Boolean(session.repo || session.ws);
   return (
@@ -43,12 +44,19 @@ function GoneSessionRow({ session }: { session: GoneSession }) {
           {session.ws ? (
             <span class="session-line1-ws">{session.repo ? `@${session.ws}` : session.ws}</span>
           ) : null}
-          {hasRepoWs ? null : <span class="session-title">{lastPathSegment(session.cwd)}</span>}
+          {hasRepoWs ? null : (
+            <span class="session-title">{session.name ?? lastPathSegment(session.cwd)}</span>
+          )}
         </a>
         {session.kind === "background" ? (
           <span class="session-badge session-badge-bg">bg</span>
         ) : null}
       </div>
+      {hasRepoWs && session.name ? (
+        <div class="session-line2">
+          <span class="session-title">{session.name}</span>
+        </div>
+      ) : null}
       <div class="session-line3">
         {session.last_activity_at ? (
           <span class="session-activity">

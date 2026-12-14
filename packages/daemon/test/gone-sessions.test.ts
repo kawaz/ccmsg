@@ -110,15 +110,14 @@ function peer(sid: string, cwd: string, extra: Partial<PeerInfo> = {}): PeerInfo
 }
 
 describe("saving the sessions of the daemon's login", () => {
-  // 保存するのは peers の行のうち sid・cwd と、見分けて resume するための 6 項目だけ。
-  // 名前・vcs・接続時刻などは保存しない (gone の一覧は保存した項目だけで描く)。
+  // 保存するのは peers の行そのまま (削らない)。
   // ファイル名は daemon 自身のログインの `<bootsessionuuid>.<asid>.json`。
-  test("a save writes the daemon's login's file with the peers rows' fields that tell them apart", async () => {
+  test("a save writes the daemon's login's file with the peers rows as they are", async () => {
     const dir = path.join(tmp("gone-"), "login-sessions");
     const { saver } = saverFor(dir, {
       peers: () => [
         peer(SID_A, "/w/a", {
-          name: "not saved",
+          name: "kept",
           last_activity_at: "2026-12-14T02:59:00.000Z",
           context_used: 0.53,
           kind: "interactive",
@@ -137,6 +136,7 @@ describe("saving the sessions of the daemon's login", () => {
       sessions: [
         {
           sid: SID_A,
+          name: "kept",
           cwd: "/w/a",
           last_activity_at: "2026-12-14T02:59:00.000Z",
           context_used: 0.53,
@@ -144,6 +144,7 @@ describe("saving the sessions of the daemon's login", () => {
           status: "idle",
           model: "claude-fable-5-2",
           effort: "high",
+          connected_at: "2026-12-14T01:00:00.000Z",
         },
         { sid: SID_B, cwd: "/w/b" },
       ],
@@ -352,6 +353,38 @@ describe("the gone sessions", () => {
     );
     const reply = await goneSessions(dir, OWN, [], silent);
     expect(reply.sessions.map((s) => s.sid)).toEqual([SID_B, SID_A]);
+  });
+
+  // 保存の形が peers の行そのままになる前のファイル (8 項目だけのもの、name と transcript_path を
+  // 足したもの) も、PeerInfo の必須項目 (sid・cwd) を満たすので同じ読み取りで読める。
+  test("files of the earlier shapes are read as they are", async () => {
+    const dir = tmp("gone-");
+    const earlier = (name: string, login: LoginIdentity, sessions: object[], at: string): void => {
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, JSON.stringify({ login, saved_at: at, sessions }));
+      fs.utimesSync(file, new Date(at), new Date(at));
+    };
+    const eight = {
+      sid: SID_A,
+      cwd: "/w/a",
+      last_activity_at: "2026-12-14T01:00:00Z",
+      context_used: 0.5,
+      kind: "interactive",
+      status: "idle",
+      model: "m",
+      effort: "high",
+    };
+    const moved = { ...eight, sid: SID_B, cwd: "/w/b", name: "n", transcript_path: "/t/x.jsonl" };
+    const other = { bootsessionuuid: "11111111-1111-4111-8111-111111111111", asid: 1 };
+    earlier(savedFileNameOf(other), other, [eight], "2026-12-14T02:00:00.000Z");
+    expect((await goneSessions(dir, OWN, [], silent)).sessions.map((s) => s.sid)).toEqual([SID_A]);
+    earlier(savedFileNameOf(other), other, [eight, moved], "2026-12-14T02:00:00.000Z");
+    const reply = await goneSessions(dir, OWN, [], silent);
+    expect(reply.sessions.map((s) => [s.sid, s.name, s.transcript_path])).toEqual([
+      [SID_A, undefined, undefined],
+      [SID_B, "n", "/t/x.jsonl"],
+    ]);
   });
 
   // 前のログインのファイルが無い (初めてのログイン、ファイルの置き場が無い) と、何も無い。

@@ -273,6 +273,7 @@ const SAMPLES: { readonly [Op in RequestOp]: readonly ResponseOf<Op>[] } = {
       sessions: [
         {
           sid: SID,
+          name: "n",
           cwd: "/home/u/repos/github.com/o/r/main",
           repo: "o/r",
           ws: "main",
