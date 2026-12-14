@@ -41,11 +41,15 @@ import { StarMark } from "./StarMark.tsx";
 
 /** One search-result "block" (DR-0021 §2.3: repo/wt·ws/SID/the newest
  * match's time/size/match-summary, clickable as a whole). A `<div role="button">` rather
- * than an actual `<button>` — the match list below carries multiple lines of
- * text plus per-line role badges, and block-level content inside `<button>`
- * is non-conforming HTML even though browsers render it; a keyboard-operable
- * div sidesteps that without giving up the "whole block is one click target"
- * layout DR-0021 asks for. */
+ * than an actual `<button>` or `<a>`: a drag over the match lines selects their
+ * text, and Space opens the hit as Enter does — a `<button>` starts no text
+ * selection and an `<a>` turns the drag into a link drag and scrolls on Space
+ * (Chromium and WebKit alike).
+ *
+ * The bookmark and resume buttons are the block's siblings, not its children,
+ * as FileTree's and FileSearchPanel's row buttons are: a click or a key on
+ * them never reaches the block, so nothing has to stop it. The CSS puts them
+ * back on the block's first line (`.session-search-hit-actions`). */
 function SearchResultRow({
   hit,
   bookmarked,
@@ -93,9 +97,44 @@ function SearchResultRow({
           <span class="session-search-hit-repo">{repo || ws || shortSid(hit.sid)}</span>
           {repo && ws ? <span class="session-search-hit-ws">{ws}</span> : null}
           <span class="session-search-hit-sid">{shortSid(hit.sid)}</span>
-          {/* Sits inside the whole-block click target, so its own click has to
-           * stop there — toggling the bookmark is a different answer to "what did
-           * the user ask for" than navigating to the Timeline. */}
+        </div>
+        <div class="session-search-hit-body">
+          {/* A session never renamed has no title (protocol: `null` rather than a
+           * guessed fallback), and nothing is shown in its place. */}
+          {hit.title ? <div class="session-search-hit-title">{hit.title}</div> : null}
+          <div class="session-search-hit-meta">
+            最新の当たり {relTime(hit.latest_match_at)} · {formatBytes(hit.size)}
+          </div>
+          {hit.matches.length > 0 ? (
+            <div class="session-search-hit-matches">
+              {hit.matches.map((m, i) => (
+                <div key={i} class={`session-search-match session-search-match-${m.role}`}>
+                  <span class="session-search-match-badge">{matchRoleBadge(m.role)}</span>
+                  <span class="session-search-match-text">
+                    {splitTextForHighlight(m.text, words).map((piece, pieceIndex) =>
+                      piece.colorIndex === null ? (
+                        piece.text
+                      ) : (
+                        <mark
+                          key={pieceIndex}
+                          class="search-hl session-search-hl"
+                          style={{
+                            "--hl-color": `var(--search-color-${piece.colorIndex + 1})`,
+                          }}
+                        >
+                          {piece.text}
+                        </mark>
+                      ),
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {bookmarkable || onResume !== undefined ? (
+        <div class="session-search-hit-actions">
           {bookmarkable ? (
             <button
               type="button"
@@ -103,73 +142,23 @@ function SearchResultRow({
               aria-pressed={bookmarked}
               aria-label={bookmarked ? "ブックマーク解除" : "ブックマーク"}
               title={bookmarked ? "ブックマーク解除" : "ブックマーク"}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleBookmark();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-              }}
+              onClick={onToggleBookmark}
             >
               <StarMark on={bookmarked} fit />
             </button>
           ) : null}
-          {/* Sits inside the whole-block click target, so its own click has to
-           * stop there — opening the launcher and navigating to the Timeline
-           * are two different answers to "what did the user ask for". */}
           {onResume === undefined ? null : (
             <button
               type="button"
               class="session-search-hit-resume"
               title="このセッションを resume で再開"
-              onClick={(e) => {
-                e.stopPropagation();
-                onResume();
-              }}
-              onKeyDown={(e) => {
-                // The block's own Enter/Space handler would otherwise also fire
-                // from this button's bubbling keydown and navigate away; the
-                // button's native activation still produces the click above.
-                if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-              }}
+              onClick={onResume}
             >
               resume
             </button>
           )}
         </div>
-        {/* A session never renamed has no title (protocol: `null` rather than a
-         * guessed fallback), and nothing is shown in its place. */}
-        {hit.title ? <div class="session-search-hit-title">{hit.title}</div> : null}
-        <div class="session-search-hit-meta">
-          最新の当たり {relTime(hit.latest_match_at)} · {formatBytes(hit.size)}
-        </div>
-        {hit.matches.length > 0 ? (
-          <div class="session-search-hit-matches">
-            {hit.matches.map((m, i) => (
-              <div key={i} class={`session-search-match session-search-match-${m.role}`}>
-                <span class="session-search-match-badge">{matchRoleBadge(m.role)}</span>
-                <span class="session-search-match-text">
-                  {splitTextForHighlight(m.text, words).map((piece, pieceIndex) =>
-                    piece.colorIndex === null ? (
-                      piece.text
-                    ) : (
-                      <mark
-                        key={pieceIndex}
-                        class="search-hl session-search-hl"
-                        style={{
-                          "--hl-color": `var(--search-color-${piece.colorIndex + 1})`,
-                        }}
-                      >
-                        {piece.text}
-                      </mark>
-                    ),
-                  )}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      ) : null}
     </li>
   );
 }

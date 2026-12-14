@@ -9,7 +9,7 @@ import type { ReplyOf, SessionSearchRequest } from "@ccmsg/protocol";
 import { AppContext } from "../src/client/context.ts";
 import { SessionSearchPanel } from "../src/client/components/SessionSearchPanel.tsx";
 import { initialState } from "../src/client/store.ts";
-import { createStore } from "../src/client/useStore.ts";
+import { createStore, type Store } from "../src/client/useStore.ts";
 import { createWsClient, type WsHandle } from "../src/client/ws.ts";
 import { withDom } from "./dom.ts";
 import { instanceOf, stubGlobal } from "./helpers.ts";
@@ -18,10 +18,19 @@ withDom();
 
 let roots: HTMLElement[] = [];
 let restores: Array<() => void> = [];
+/** Each navigation the panel asked for, as `<history> <url>`. */
+let navigated: string[] = [];
 
 beforeEach(() => {
+  navigated = [];
   // Running a search writes its words to the address (replaceNavigation).
-  restores = [stubGlobal("navigation", { navigate() {} })];
+  restores = [
+    stubGlobal("navigation", {
+      navigate(url: string, options: { history?: string }) {
+        navigated.push(`${options.history ?? ""} ${url}`);
+      },
+    }),
+  ];
 });
 
 afterEach(async () => {
@@ -38,8 +47,9 @@ type Params = Omit<SessionSearchRequest, "op" | "request_id">;
 /** The panel over a ws whose every search is answered `reply`. */
 async function mountPanel(
   reply: ReplyOf<"session_search">,
-): Promise<{ root: HTMLElement; asked: Params[] }> {
-  const store = createStore(initialState());
+  launchAvailable = false,
+): Promise<{ root: HTMLElement; asked: Params[]; store: Store }> {
+  const store = createStore({ ...initialState(), launchAvailable });
   const asked: Params[] = [];
   const ws: WsHandle = {
     ...createWsClient((action) => store.dispatch(action)),
@@ -61,7 +71,7 @@ async function mountPanel(
       root,
     ),
   );
-  return { root, asked };
+  return { root, asked, store };
 }
 
 /** The text input labelled `name` (since / until / timeout (ms)). */
@@ -168,5 +178,64 @@ describe("Session Search panel", () => {
     );
     expect(metas).toEqual(["最新の当たり 2h · 2.0 KB", "最新の当たり 3d · 2.0 KB"]);
     expect(root.textContent).not.toContain("作成");
+  });
+
+  // The bookmark and resume buttons sit on the row's first line but are the
+  // row's siblings: pressing them does only their own thing, and the row
+  // itself opens its Timeline on a click, Enter and Space.
+  test("a row's bookmark and resume do not open the hit; the row opens on click, Enter and Space", async () => {
+    const sid = "aaaaaaaa-0000-4000-8000-000000000001";
+    const { root, store } = await mountPanel(
+      {
+        ...answered,
+        hits: [
+          {
+            sid,
+            config_dir: "/home/u/.claude",
+            file: `/home/u/.claude/projects/p/${sid}.jsonl`,
+            cwd: "/repos/o/app",
+            repo: "o/app",
+            ws: "main",
+            latest_match_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            size: 1,
+            matches: [],
+            title: null,
+          },
+        ],
+      },
+      true,
+    );
+    await submit(root);
+    navigated = [];
+    const row = instanceOf(root.querySelector(".session-search-hit-main"), HTMLElement, "row");
+    const bookmark = instanceOf(
+      root.querySelector(".session-search-hit-bookmark"),
+      HTMLButtonElement,
+      "bookmark",
+    );
+    const resume = instanceOf(
+      root.querySelector(".session-search-hit-resume"),
+      HTMLButtonElement,
+      "resume",
+    );
+    expect(row.contains(bookmark) || row.contains(resume)).toBe(false);
+
+    await act(() => bookmark.click());
+    expect(store.getState().sessionBookmarks.size).toBe(1);
+    expect(navigated).toEqual([]);
+
+    await act(() => resume.click());
+    expect(navigated.map((n) => n.split(" ")[0])).toEqual(["replace"]);
+    navigated = [];
+
+    await act(() => row.click());
+    for (const key of ["Enter", " "]) {
+      await act(() => {
+        row.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      });
+    }
+    expect(navigated.map((n) => n.split(" ")[0])).toEqual(["push", "push", "push"]);
+    expect(navigated.every((n) => n.includes(sid))).toBe(true);
   });
 });
