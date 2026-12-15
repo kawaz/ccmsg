@@ -4,9 +4,11 @@
 //   (`current_login`: 既知ならログイン、GUI のログインが無ければ null、不明なら
 //   項目なし) を含む
 // - 利用者の hello は、現在のログインを読み直してから応答する
-// - 読み取りの結果が前回と異なる場合は、user role の購読者にのみ
-//   `ev:"current_login"` を push する。セッションには何も送らない (エージェントの
-//   コンテキストに入れないため)
+// - 読み取りの結果が前回と異なる場合は、user role の購読者と、名乗りを受けた
+//   hooks module の pipe に `ev:"current_login"` を push する。module 以外の
+//   セッションの接続には送らない
+// - module_hello の応答は、セッションのプロセスのログイン (`session_login`、pipe の
+//   接続の相手の asid)・daemon 自身のログイン・現在のログインを含む (§18)
 // - daemon と別のログインのプロセスの接続と、セッションの起動の直前は、現在の
 //   ログインを読み直す契機になる
 //
@@ -17,12 +19,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { LoginIdentity } from "@ccmsg/protocol";
+import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
 import { type GuiAsidRead, ownLogin } from "../src/login-identity.ts";
 import { createLoginWatch } from "../src/server.ts";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
 import { perTestTmpDir } from "../../testkit/src/tmp.ts";
-import { namedHandingRun } from "./drive-request.ts";
-import { type StandIn, startStandIn } from "./module-run.ts";
+import { handingConn, namedHandingRun } from "./drive-request.ts";
+import { recordProcess, type StandIn, startStandIn } from "./module-run.ts";
 import { fakeHarness, sessionWithConfig } from "./peer-harness.ts";
 import {
   connect,
@@ -264,6 +267,106 @@ describe("ev:current_login", () => {
       expect((await session.pendingEvents()).filter(isKind("current_login"))).toEqual([]);
       user.close();
       session.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("the logins a module is told (DR-0074 §18)", () => {
+  // module_hello の応答は、pipe の接続の相手の asid (セッションのプロセスの
+  // ログイン) を daemon の bootsessionuuid と組にした session_login と、daemon
+  // 自身のログイン・現在のログインを含む。接続の相手の asid を読めない場合と
+  // daemon 自身のログインが無い場合 (macOS 以外) は session_login を含めない。
+  test("the reply to a module's name carries the session's login, the daemon's and the current one", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      fakeLogin(ctx, [{ state: "known", asid: 100500 }], OWN);
+      await ctx.daemon.login.refresh();
+      const standIn = await startStandIn();
+      standIns.push(standIn);
+      const harness = fakeHarness(SID, { pid: standIn.harnessPid });
+      const session = await sessionWithConfig(ctx, SID, harness.configDir);
+      const name = async (peerAsid: number | undefined) => {
+        recordProcess(harness.configDir, standIn.harnessPid, SID);
+        const run = handingConn(ctx.daemon, null, {
+          peerPid: () => standIn.childPid,
+          ...(peerAsid !== undefined ? { peerAsid } : {}),
+        });
+        return run.handAwaited({
+          op: "module_hello",
+          sid: SID,
+          protocol: PROTOCOL_VERSION,
+          config_dir: harness.configDir,
+          cwd: "/tmp",
+          run_id: `run${String(peerAsid ?? 0)}`,
+          started_at: Date.now(),
+        });
+      };
+      expect(await name(100023)).toEqual({
+        ok: true,
+        session_login: { bootsessionuuid: UUID, asid: 100023 },
+        login: OWN,
+        current_login: { bootsessionuuid: UUID, asid: 100500 },
+      });
+      expect(await name(undefined)).toEqual({
+        ok: true,
+        login: OWN,
+        current_login: { bootsessionuuid: UUID, asid: 100500 },
+      });
+      fakeLogin(ctx, [], undefined);
+      expect(await name(100023)).toEqual({ ok: true });
+      session.close();
+      harness.dispose();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // 現在のログインの読み取りが変化した時は、名乗りを受けた module の pipe にも
+  // push する (module が turn の途中で判定するため)。名乗っていない接続には
+  // 送らない。
+  test("a read that differs is pushed on every named module's pipe", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      fakeLogin(
+        ctx,
+        [
+          { state: "known", asid: 100023 },
+          { state: "known", asid: 100700 },
+          { state: "unknown", why: "test" },
+        ],
+        OWN,
+      );
+      await ctx.daemon.login.refresh();
+      const standIn = await startStandIn();
+      standIns.push(standIn);
+      const harness = fakeHarness(SID, { pid: standIn.harnessPid });
+      const run = await namedHandingRun(ctx.daemon, SID, standIn, {
+        configDir: harness.configDir,
+        asid: 100023,
+      });
+      const pushed: string[] = [];
+      const write = run.conn.write.bind(run.conn);
+      run.conn.write = (line) => {
+        pushed.push(line.trimEnd());
+        write(line);
+      };
+      const unnamed: string[] = [];
+      handingConn(ctx.daemon, null).conn.write = (line) => {
+        unnamed.push(line);
+      };
+      await ctx.daemon.login.refresh();
+      await ctx.daemon.login.refresh();
+      expect(pushed).toEqual([
+        JSON.stringify({
+          ev: "current_login",
+          current_login: { bootsessionuuid: UUID, asid: 100700 },
+        }),
+        JSON.stringify({ ev: "current_login" }),
+      ]);
+      expect(unnamed).toEqual([]);
+      harness.dispose();
     } finally {
       await stopInProcessDaemon(ctx);
     }

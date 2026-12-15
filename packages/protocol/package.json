@@ -14,6 +14,7 @@
     "./json-value": "./src/json-value.ts",
     "./landed-prompts": "./src/landed-prompts.ts",
     "./launch": "./src/launch.ts",
+    "./login-identity": "./src/login-identity.ts",
     "./module-op": "./src/module-op.ts",
     "./nothing-to-reply": "./src/nothing-to-reply.ts",
     "./parse": "./src/parse.ts",

@@ -23,6 +23,33 @@ export type LoginIdentity = Output<typeof LoginIdentitySchema>;
 export const CurrentLoginSchema = v.nullable(LoginIdentitySchema);
 export type CurrentLogin = Output<typeof CurrentLoginSchema>;
 
+/** The logins the daemon tells a session's hooks module on the module_hello
+ * reply (DR-0074 §18), each left out when the daemon does not know it: the
+ * login of the session's process (`session_login`, read from the pipe's
+ * connection as `PeerInfo.login` is, §7), the daemon's own (`login`, §8) and
+ * the current login (`current_login`, as the hello and ping replies carry it,
+ * §9). The module decides from them whether the agent is told the process
+ * outlived its login. */
+export const RunLoginsSchema = v.object({
+  session_login: v.optional(LoginIdentitySchema),
+  login: v.optional(LoginIdentitySchema),
+  current_login: v.optional(CurrentLoginSchema),
+});
+export type RunLogins = Output<typeof RunLoginsSchema>;
+
+/** The login the user is logged in at now (DR-0074 §9), pushed when the
+ * daemon's read of it comes out other than the read before: to every
+ * user-role subscriber (same posture as ev:"claude_version"), and on every
+ * hooks module's pipe the daemon took a name on (§18). `current_login` is
+ * what the hello and ping replies carry: `null` for no GUI login, left out
+ * when the daemon cannot tell. Nothing of it goes into a conversation as it
+ * is (§16). */
+export const CurrentLoginStreamEventSchema = v.object({
+  ev: v.literal("current_login"),
+  current_login: v.optional(CurrentLoginSchema),
+});
+export type CurrentLoginStreamEvent = Output<typeof CurrentLoginStreamEventSchema>;
+
 /** Whether two logins are the same (DR-0074 §6). */
 export function sameLogin(a: LoginIdentity, b: LoginIdentity): boolean {
   return a.bootsessionuuid === b.bootsessionuuid && a.asid === b.asid;

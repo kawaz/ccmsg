@@ -7,7 +7,7 @@
 // (`v.object`): see response.ts.
 import * as v from "valibot";
 import { LaunchFieldsSchema, SessionLaunchResponseSchema } from "./launch.ts";
-import { CurrentLoginSchema, LoginIdentitySchema } from "./login-identity.ts";
+import { CurrentLoginSchema, LoginIdentitySchema, RunLoginsSchema } from "./login-identity.ts";
 import type { Output } from "./parse.ts";
 import { SendMessageResultSchema } from "./peer-tools.ts";
 import { SessionPermitSchema } from "./permit-request.ts";
@@ -471,9 +471,12 @@ export const SidecarReplyResponseSchema = v.object({
 export type SidecarReplyResponse = Output<typeof SidecarReplyResponseSchema>;
 
 /** Payload of a module_hello the daemon took: the connection is the
- * session's, and the run is live until it closes. */
+ * session's, and the run is live until it closes. With the logins the
+ * module decides the agent's note on a process that outlived its login by
+ * (RunLoginsSchema, DR-0074 §18). */
 export const ModuleHelloResponseSchema = v.object({
   ok: v.literal(true),
+  ...RunLoginsSchema.entries,
 });
 export type ModuleHelloResponse = Output<typeof ModuleHelloResponseSchema>;
 

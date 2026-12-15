@@ -1460,6 +1460,16 @@ var ErrorResponseSchema = object({
   error: ErrorBodySchema
 });
 
+var CCMSG_TOOLS = {
+  send: "mcp__ccmsg-v1__send",
+  say: "mcp__ccmsg-v1__say",
+  peers: "mcp__ccmsg-v1__peers",
+  session: "mcp__ccmsg-v1__session",
+  permit: "mcp__ccmsg-v1__permit",
+  comment_reply: "mcp__ccmsg-v1__comment_reply",
+  agy: "mcp__ccmsg-v1__agy",
+  watch: "mcp__ccmsg-v1__watch"
+};
 var PeerTargetEntries = {
   session_id: pipe(string(), nonEmpty("a session id is not empty"))
 };
@@ -2445,11 +2455,29 @@ function stateDirOf(env, home) {
   return `${base.replace(/\/+$/u, "")}/ccmsg`;
 }
 
+var LoginIdentitySchema = object({
+  bootsessionuuid: string(),
+  asid: pipe(number(), integer(), minValue(0))
+});
+var CurrentLoginSchema = nullable(LoginIdentitySchema);
+var RunLoginsSchema = object({
+  session_login: optional(LoginIdentitySchema),
+  login: optional(LoginIdentitySchema),
+  current_login: optional(CurrentLoginSchema)
+});
+var CurrentLoginStreamEventSchema = object({
+  ev: literal("current_login"),
+  current_login: optional(CurrentLoginSchema)
+});
+function sameLogin(a, b) {
+  return a.bootsessionuuid === b.bootsessionuuid && a.asid === b.asid;
+}
+
 var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 51 };
+var PROTOCOL_VERSION = { major: 2, minor: 52 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -4407,7 +4435,8 @@ function newPipeState() {
       starting: Promise.resolve(),
       unavailable: false,
       namedWaiters: [],
-      namedListeners: []
+      namedListeners: [],
+      loginListeners: []
     }
   };
 }
@@ -4455,6 +4484,18 @@ var ReplyLineSchema = jsonText(looseObject({ ok: boolean(), request_id: optional
 var PushLineSchema = jsonText(looseObject({ ev: string() }));
 var ModuleRequestLineSchema = jsonText(ModuleRequestEnvelopeSchema);
 var NamedTextSchema = jsonText(looseObject({ ok: literal(true) }));
+var NamedLoginsTextSchema = jsonText(RunLoginsSchema);
+var CurrentLoginLineSchema = jsonText(CurrentLoginStreamEventSchema);
+function pipeLogins(state) {
+  const open = state.modulePipe.open;
+  if (open === undefined || !isNamed(state) || open.logins === undefined)
+    return;
+  const pushed = open.pushedCurrent;
+  if (pushed === undefined)
+    return open.logins;
+  const { current_login: _told, ...held } = open.logins;
+  return pushed.current_login === undefined ? held : { ...held, current_login: pushed.current_login };
+}
 var PackageVersionTextSchema = jsonText(object({ version: string() }));
 async function pluginVersion($) {
   try {
@@ -4602,11 +4643,37 @@ function takeLine($, state, open, line) {
   const push = parseWith(PushLineSchema, line);
   if (push.ok && push.value.ev === "restarting")
     return;
+  if (push.ok && push.value.ev === "current_login") {
+    takeCurrentLogin($, state, open, line);
+    return;
+  }
   if (push.ok && push.value.ev === MODULE_REQUEST_EVENT) {
     takeRequest($, state, open, line);
     return;
   }
   $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
+}
+function takeCurrentLogin($, state, open, line) {
+  const read = parseWith(CurrentLoginLineSchema, line);
+  if (!read.ok) {
+    $.ui.log(`ccmsg pipe: dropped a current login that does not read: ${read.failure.summary}`, {
+      to: "debug"
+    });
+    return;
+  }
+  const { current_login } = read.value;
+  open.pushedCurrent = current_login === undefined ? {} : { current_login };
+  if (state.modulePipe.open === open)
+    tellLogins($, state);
+}
+function tellLogins($, state) {
+  for (const listener of state.modulePipe.loginListeners) {
+    try {
+      listener();
+    } catch (e) {
+      $.ui.log(`ccmsg pipe: a listener of the logins failed: ${errorText(e)}`, { to: "debug" });
+    }
+  }
 }
 function takeRequest($, state, open, line) {
   const envelope = parseWith(ModuleRequestLineSchema, line);
@@ -4804,11 +4871,19 @@ async function nameRun($, state, open, sid, attempt) {
     if (parseWith(NamedTextSchema, asked.text).ok) {
       open.taken = sid;
       open.terminal = hello.hyoui_session_id;
+      const logins = parseWith(NamedLoginsTextSchema, asked.text);
+      open.logins = logins.ok ? logins.value : {};
+      if (!logins.ok) {
+        $.ui.log(`ccmsg pipe: the logins of the name do not read: ${logins.failure.summary}`, {
+          to: "debug"
+        });
+      }
       $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
       for (const named of state.modulePipe.namedWaiters.splice(0))
         named();
       for (const listener of state.modulePipe.namedListeners)
         listener();
+      tellLogins($, state);
       return;
     }
     const refused = parseWith(RefusalTextSchema, asked.text);
@@ -5313,6 +5388,68 @@ async function noteIdleNotifications($, input) {
   } catch (e) {
     $.ui.log(`ccmsg: idle notification note not added: ${errorText(e)}`, { to: "debug" });
   }
+}
+
+var LOGIN_NOTE = `現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。${CCMSG_TOOLS.session} で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。`;
+function newLoginNoteState() {
+  return { loginNote: { mainTurn: false, listening: false } };
+}
+function loginNoteDue(logins, notedFor) {
+  if (logins === undefined)
+    return;
+  const { session_login: session, login: daemon, current_login: current } = logins;
+  if (session === undefined || daemon === undefined)
+    return;
+  if (current === undefined || current === null)
+    return;
+  if (sameLogin(session, current) || !sameLogin(daemon, current))
+    return;
+  if (notedFor !== undefined && sameLogin(notedFor, current))
+    return;
+  return current;
+}
+var LoginPromptInputSchema = looseObject({
+  command: optional(looseObject({ name: string() }))
+});
+var AppendDenySchema2 = looseObject({ deny: optional(string()) });
+async function noteLogin($, state) {
+  if (state.interactive !== true)
+    return;
+  const before = state.loginNote.notedFor;
+  const due = loginNoteDue(pipeLogins(state), before);
+  if (due === undefined)
+    return;
+  state.loginNote.notedFor = due;
+  const unmark = (why) => {
+    if (state.loginNote.notedFor === due)
+      state.loginNote.notedFor = before;
+    $.ui.log(`ccmsg: login note not added: ${why}`, { to: "debug" });
+  };
+  try {
+    const appended = parseWith(AppendDenySchema2, await $.session.append({
+      message: { type: "user", content: [{ type: "text", text: LOGIN_NOTE }] }
+    }));
+    if (appended.ok && appended.value.deny !== undefined)
+      unmark(appended.value.deny);
+  } catch (e) {
+    unmark(errorText(e));
+  }
+}
+async function loginTurnStarted($, state) {
+  state.loginNote.mainTurn = true;
+  await noteLogin($, state);
+}
+function loginTurnEnded(state) {
+  state.loginNote.mainTurn = false;
+}
+function listenForLogins($, state) {
+  if (state.loginNote.listening)
+    return;
+  state.loginNote.listening = true;
+  state.modulePipe.loginListeners.push(() => {
+    if (state.loginNote.mainTurn)
+      noteLogin($, state);
+  });
 }
 
 var SessionMeasureInputSchema = looseObject({
@@ -6562,6 +6699,7 @@ function registerBus(on, state) {
         sweepGuided($);
       }
     }),
+    concern("login-note", AnyInputSchema, { after: () => listenForLogins($, state) }),
     concern("tools", AnyInputSchema, { after: () => toolsAtStart($, state) })
   ])).catch(async (_$, e, next) => next(e));
   on("session.end", async ($, e, next) => fanOut($, e, next, "session.end", [
@@ -6652,6 +6790,10 @@ function registerBus(on, state) {
       when: mainThread,
       before: (input) => mainTurnBegan(state, input)
     }),
+    concern("login-note", LoopInputSchema, {
+      when: mainThread,
+      before: () => loginTurnStarted($, state)
+    }),
     concern("subagents", SubagentTurnInputSchema, {
       when: subagent,
       before: (input) => subagentTurnStarted($, state, input)
@@ -6683,6 +6825,10 @@ function registerBus(on, state) {
       when: mainThread,
       before: () => mainTurnFinished(state)
     }),
+    concern("login-note", LoopInputSchema, {
+      when: mainThread,
+      before: () => loginTurnEnded(state)
+    }),
     concern("subagents", SubagentTurnInputSchema, {
       when: subagent,
       after: (input) => subagentTurnCompleted($, state, input)
@@ -6703,6 +6849,10 @@ function registerBus(on, state) {
       when: isMainMailboxRow,
       after: (input) => noteIdleNotifications($, input)
     }),
+    concern("login-note", IdleNoteInputSchema, {
+      when: isMainMailboxRow,
+      after: () => noteLogin($, state)
+    }),
     concern("conversation-append", LoopRowInputSchema, {
       when: (input) => input.door === "tool-result",
       before: (input) => toolResultHeard(state, input)
@@ -6710,6 +6860,10 @@ function registerBus(on, state) {
   ])).catch(async (_$, e, next) => next(e));
   on("prompt.submit", async ($, e, next) => fanOut($, e, next, "prompt.submit", [
     concern("guidance", AnyInputSchema, { before: () => guide($, state) }),
+    concern("login-note", LoginPromptInputSchema, {
+      when: (input) => input.command === undefined,
+      before: () => noteLogin($, state)
+    }),
     concern("request-override", PromptSubmitInputSchema, {
       when: (input) => input.origin?.kind === "composer",
       before: (input) => promptSubmitting($, state, input),
@@ -7156,7 +7310,8 @@ function newState() {
     ...newTranscriptPushState(),
     ...newForkState(),
     ...newEventSamplesState(),
-    ...newWatchToolState()
+    ...newWatchToolState(),
+    ...newLoginNoteState()
   };
 }
 function register(on) {

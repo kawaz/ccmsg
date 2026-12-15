@@ -1,11 +1,11 @@
 // The module's one engine registration per event it observes. Each concern
 // (session-lifecycle, module-pipe, session-facts, subagents, prompt-send,
-// request-override, turn-abort, fork-ask, guidance, idle-note, tools, agy,
-// conversation-append) states its part in an event here: the fields it reads,
-// which inputs concern it, and what it runs ahead of the event and once it
-// went through. The hook of the event reads the input for each concern, runs
-// their parts in the order listed around one `next`, and passes the event on
-// once. What each part does lives in its concern's file.
+// request-override, turn-abort, fork-ask, guidance, idle-note, login-note,
+// tools, agy, conversation-append) states its part in an event here: the
+// fields it reads, which inputs concern it, and what it runs ahead of the
+// event and once it went through. The hook of the event reads the input for
+// each concern, runs their parts in the order listed around one `next`, and
+// passes the event on once. What each part does lives in its concern's file.
 //
 // Design rationale: one engine registration per event, with the concerns
 // fanned out from it, rather than one engine registration per concern. All
@@ -69,6 +69,14 @@ import {
 } from "./fork-ask.ts";
 import { guide, sweepGuided, unguide } from "./guidance.ts";
 import { IdleNoteInputSchema, isMainMailboxRow, noteIdleNotifications } from "./idle-note.ts";
+import {
+  listenForLogins,
+  LoginPromptInputSchema,
+  type LoginNoteState,
+  loginTurnEnded,
+  loginTurnStarted,
+  noteLogin,
+} from "./login-note.ts";
 import {
   composerCleared,
   PromptChangeInputSchema,
@@ -229,6 +237,7 @@ export async function fanOut<E, R>(
 /** What the concerns observing the events read and write. */
 type BusState = LifecycleState &
   PipeState &
+  LoginNoteState &
   ConversationAppendState &
   AgyToolState &
   ForkState &
@@ -272,6 +281,8 @@ export function registerBus(on: On, state: BusState): void {
           void sweepGuided($);
         },
       }),
+      // The logins the daemon tells during a main turn (DR-0074 §18).
+      concern("login-note", AnyInputSchema, { after: () => listenForLogins($, state) }),
       concern("tools", AnyInputSchema, { after: () => toolsAtStart($, state) }),
     ]),
   ).catch(async (_$, e, next) => next(e));
@@ -390,6 +401,13 @@ export function registerBus(on: On, state: BusState): void {
         when: mainThread,
         before: (input) => mainTurnBegan(state, input),
       }),
+      // Ahead of the turn, awaited, for a turn neither a prompt nor a
+      // teammate's delivery came before (DR-0074 §18): a row put in at a main
+      // turn.start may miss the turn's first request and ride its next.
+      concern("login-note", LoopInputSchema, {
+        when: mainThread,
+        before: () => loginTurnStarted($, state),
+      }),
       concern("subagents", SubagentTurnInputSchema, {
         when: subagent,
         before: (input) => subagentTurnStarted($, state, input),
@@ -430,6 +448,10 @@ export function registerBus(on: On, state: BusState): void {
         when: mainThread,
         before: () => mainTurnFinished(state),
       }),
+      concern("login-note", LoopInputSchema, {
+        when: mainThread,
+        before: () => loginTurnEnded(state),
+      }),
       concern("subagents", SubagentTurnInputSchema, {
         when: subagent,
         after: (input) => subagentTurnCompleted($, state, input),
@@ -460,6 +482,12 @@ export function registerBus(on: On, state: BusState): void {
         when: isMainMailboxRow,
         after: (input) => noteIdleNotifications($, input),
       }),
+      // A teammate's delivery starts a main turn with no prompt.submit: the
+      // note goes in once the row is in, as the idle note does (DR-0074 §18).
+      concern("login-note", IdleNoteInputSchema, {
+        when: isMainMailboxRow,
+        after: () => noteLogin($, state),
+      }),
       // As it is heard: the request that sends a tool result back is built
       // after it, and carries a text appended before (conversation-append.ts).
       concern("conversation-append", LoopRowInputSchema, {
@@ -472,6 +500,11 @@ export function registerBus(on: On, state: BusState): void {
     fanOut($, e, next, "prompt.submit", [
       // Before the prompt goes in, so its request carries the guidance.
       concern("guidance", AnyInputSchema, { before: () => guide($, state) }),
+      // Likewise the note on a process left in another login (DR-0074 §18).
+      concern("login-note", LoginPromptInputSchema, {
+        when: (input) => input.command === undefined,
+        before: () => noteLogin($, state),
+      }),
       // Ahead of the submit, so the turn's first request, which may come
       // before the submit settles, carries the one-shot override; taken back
       // when the submit is dropped.

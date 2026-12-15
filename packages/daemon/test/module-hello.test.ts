@@ -153,8 +153,23 @@ describe("module_hello on a pipe", () => {
     const { ctx, configDir } = await started();
     const pipe = openPipe(ctx);
     try {
+      // The reply carries the logins (DR-0074 §18): the pipe's process is a
+      // child of this one, so its login is this process's. The daemon's read
+      // of the current login is let end first, so the reply's is the one held.
+      await ctx.daemon.login.refresh();
       const reply = await pipe.ask(nameOf(SID, configDir, { cwd: ctx.base, branch: "b" }));
-      expect(reply).toEqual({ ok: true, request_id: "m1" });
+      const own = ctx.daemon.login.own;
+      const current = ctx.daemon.login.current;
+      const peer = ownLogin();
+      expect(reply).toEqual({
+        ok: true,
+        request_id: "m1",
+        ...(own !== undefined && peer !== undefined
+          ? { session_login: { bootsessionuuid: own.bootsessionuuid, asid: peer.asid } }
+          : {}),
+        ...(own !== undefined ? { login: own } : {}),
+        ...(current !== undefined ? { current_login: current } : {}),
+      });
       const runs = ctx.daemon.sidecarRuns.liveOf(SID);
       expect(runs.map((r) => [r.runId, r.pid, r.hyouiSessionId])).toEqual([
         [RUN, process.pid, "hy-1"],

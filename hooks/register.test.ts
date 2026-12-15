@@ -52,6 +52,7 @@ import {
   type ToolName,
 } from "./engine.ts";
 import { GUIDANCE, guidanceText, GUIDED_TTL_MS, PING_TIMEOUT_MS } from "./guidance.ts";
+import { LOGIN_NOTE } from "./login-note.ts";
 import {
   AGY_DESCRIPTION,
   COMMENT_REPLY_DESCRIPTION,
@@ -308,6 +309,9 @@ function fakeEngine(
      * (none when undefined); an Error, the pipe ends before the reply;
      * null, no reply. */
     webuiUrl?: string | Error | null;
+    /** The logins the daemon's reply to each name carries (DR-0074 §18),
+     * read at each name: none when absent, as a daemon from before them. */
+    logins?: () => JsonObject;
     /** What the daemon answers a request on the pipe other than those
      * `asked` leaves out with, given the request without its request_id: a
      * reply, which goes back under the request's id; undefined, no reply; a
@@ -421,7 +425,7 @@ function fakeEngine(
         return;
       }
       if (typeof request.sid === "string") named.set(pipe, request.sid);
-      answer({ ok: true });
+      answer({ ok: true, ...options.logins?.() });
       return;
     }
     if (request.op === "sidecar_reply") {
@@ -6281,6 +6285,290 @@ describe("the note on a teammate's idle notification", () => {
     expect(calls).toBe(1);
     expect(result).toEqual(STORED);
     expect(fake.logs.some((l) => l.includes("refused: no"))).toBe(true);
+  });
+});
+
+// The note on a process that outlived the login it started in (DR-0074 §18):
+// once per current login, to the main conversation only, while the main loop
+// runs a turn, and only while the daemon is in the current login.
+describe("the note on a process left in another login", () => {
+  const UUID = "F43D1F64-B0CE-4F28-B399-0D881D03E2F0";
+  const login = (asid: number) => ({ bootsessionuuid: UUID, asid });
+  /** The login before a logout and a login (`OLD`), the one after (`NOW`),
+   * and one after another (`NEXT`). */
+  const OLD = login(100023);
+  const NOW = login(100500);
+  const NEXT = login(100700);
+  /** The session left in OLD, the daemon in NOW, which is the current one. */
+  const LEFT = { session_login: OLD, login: NOW, current_login: NOW };
+  /** The logins the daemon's reply to each name carries, which a test moves
+   * before the run is named again. */
+  const started = async (first: JsonObject) => {
+    const told = { value: first };
+    const fake = fakeEngine({ logins: () => told.value });
+    registerOn(fake);
+    await fire(fake, "session.start", START, async () => ({}));
+    await untilNamed(fake);
+    return { fake, told };
+  };
+  const notes = (fake: Fake) => fake.appended.filter((text) => text === LOGIN_NOTE);
+  const prompt = (fake: Fake, text: string) =>
+    fire(fake, "prompt.submit", submitted(text), entered);
+  const turnStart = (fake: Fake, agentId?: string) =>
+    fire(
+      fake,
+      "turn.start",
+      { text: "x", turnId: "t1", ...(agentId !== undefined ? { agentId } : {}) },
+      async () => ({ turnId: "t1" }),
+    );
+  const turnComplete = (fake: Fake, agentId?: string) =>
+    fire(
+      fake,
+      "turn.complete",
+      { reason: "answer", turnId: "t1", ...(agentId !== undefined ? { agentId } : {}) },
+      async () => ({ text: "" }),
+    );
+  /** The daemon pushes its new read of the current login on the pipe open
+   * now: none when it cannot tell. */
+  const push = async (fake: Fake, current?: JsonObject | null) => {
+    const event = {
+      ev: "current_login",
+      ...(current !== undefined ? { current_login: current } : {}),
+    };
+    fake.pipes?.opened.at(-1)?.write(`${JSON.stringify(event)}\n`);
+    await settle();
+  };
+
+  // 何を保証するか: kawaz の文をそのまま (tool 名は agent が呼ぶ名前で) 足す。
+  test("says what kawaz wrote, with the session tool as the agent calls it", () => {
+    expect(LOGIN_NOTE).toBe(
+      "現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。",
+    );
+  });
+
+  // 何を保証するか: セッションだけが別のログインにあり、daemon が現在のログインに
+  // ある時、プロンプトが入る前 (next の前) に 1 回足す。同じ現在のログインの間は、
+  // 続くプロンプト・turn の開始では足さない。
+  test("goes in before the first prompt while the session alone is in another login, once", async () => {
+    const { fake } = await started(LEFT);
+    let atNext: string[] = [];
+    await fire(fake, "prompt.submit", submitted("one"), async (e) => {
+      atNext = notes(fake);
+      return entered(e);
+    });
+    expect(atNext).toEqual([LOGIN_NOTE]);
+    await turnStart(fake);
+    await turnComplete(fake);
+    await prompt(fake, "two");
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 足さない場合。セッションが現在のログインにある、daemon も
+  // 別のログインにある (再起動しても同じログインで起動する)、現在のログインが
+  // 無い・分からない、セッションのログインが分からない、ログインを言わない daemon。
+  test("is not said unless the session alone is in another login, all of them known", async () => {
+    const cases: JsonObject[] = [
+      { session_login: NOW, login: NOW, current_login: NOW },
+      { session_login: OLD, login: OLD, current_login: NOW },
+      { session_login: OLD, login: NOW, current_login: null },
+      { session_login: OLD, login: NOW },
+      { login: NOW, current_login: NOW },
+      { session_login: OLD, current_login: NOW },
+      {},
+    ];
+    for (const logins of cases) {
+      const { fake } = await started(logins);
+      await prompt(fake, "one");
+      await turnStart(fake);
+      expect(notes(fake)).toEqual([]);
+    }
+  });
+
+  // 何を保証するか: daemon が別のログインにある間は足さず、daemon が現在の
+  // ログインで起動し直して名乗り直した後の最初の turn で足す。
+  test("waits for the daemon to be the current login's, and goes in at the turn after", async () => {
+    const { fake, told } = await started({ session_login: OLD, login: OLD, current_login: NOW });
+    await prompt(fake, "one");
+    expect(notes(fake)).toEqual([]);
+    told.value = LEFT;
+    await reopenPipe(fake);
+    expect(notes(fake)).toEqual([]);
+    await prompt(fake, "two");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: turn の途中で daemon が値を言い直した時 (名乗り直しの応答、
+  // 現在のログインの push) は、turn の終わりを待たずにその場で足す。
+  test("goes in mid-turn as soon as the daemon tells the logins anew", async () => {
+    const { fake, told } = await started({ session_login: OLD, login: OLD, current_login: NOW });
+    await prompt(fake, "one");
+    await turnStart(fake);
+    told.value = LEFT;
+    await reopenPipe(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+    // A push that comes in a turn too: the daemon could not tell the current
+    // login when it took the name, and tells it later.
+    const late = await started({ session_login: OLD, login: NOW });
+    await prompt(late.fake, "one");
+    await turnStart(late.fake);
+    expect(notes(late.fake)).toEqual([]);
+    await push(late.fake, NOW);
+    expect(notes(late.fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: main が turn の間に無い時は、値が変わっても足さない (足した
+  // 行は次の turn を待つが、その前に再起動されると古い文が残る)。次の turn の
+  // 開始で足す。
+  test("between turns the note waits for the next turn", async () => {
+    const { fake } = await started({ session_login: OLD, login: NOW });
+    await prompt(fake, "one");
+    await turnStart(fake);
+    await turnComplete(fake);
+    await push(fake, NOW);
+    expect(notes(fake)).toEqual([]);
+    await prompt(fake, "two");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 印は現在のログインごと。足した後に現在のログインがさらに
+  // 変わり、daemon もそのログインで起動し直したら、もう 1 度足す。現在のログイン
+  // が分からなくなった間は足さず、印は残る。
+  test("goes in again for a login that becomes the current one after", async () => {
+    const { fake, told } = await started(LEFT);
+    await prompt(fake, "one");
+    await push(fake);
+    await prompt(fake, "two");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+    await push(fake, NOW);
+    await prompt(fake, "three");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+    told.value = { session_login: OLD, login: NEXT, current_login: NEXT };
+    await reopenPipe(fake);
+    await prompt(fake, "four");
+    expect(notes(fake)).toEqual([LOGIN_NOTE, LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: pipe が名乗られていない間 (daemon の入れ替えの最中) の turn
+  // は、前の pipe の値で判定せず、印も付けない。名乗り直した後の turn で足す。
+  test("a turn while no pipe is named decides nothing, and the next one does", async () => {
+    const { fake } = await started(LEFT);
+    fake.pipes?.opened.at(-1)?.exit(1);
+    await settle();
+    await turnStart(fake);
+    await turnComplete(fake);
+    expect(notes(fake)).toEqual([]);
+    const wait = fake.timers.find((t) => t.ms === PIPE_REOPEN_MIN_MS && !t.cancelled);
+    if (wait === undefined) throw new Error("no wait before the next pipe");
+    wait.cancelled = true;
+    wait.fn();
+    await untilNameOn(fake, 1, fake.sid.value);
+    await prompt(fake, "two");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: teammate の配達はプロンプトを経ずに main の turn を始める。
+  // 行が会話に入った後に足す。
+  test("a teammate's delivery to main gets it once the row is in", async () => {
+    const { fake } = await started(LEFT);
+    let atNext = -1;
+    await fire(
+      fake,
+      "session.append",
+      {
+        uuid: "u1",
+        door: "note",
+        origin: { kind: "engine" },
+        message: {
+          type: "user",
+          role: "user",
+          content: [
+            { type: "text", text: '<teammate-message teammate_id="t1">\nhi\n</teammate-message>' },
+          ],
+        },
+      },
+      async () => {
+        atNext = notes(fake).length;
+        return { message: {}, uuid: "stored" };
+      },
+    );
+    expect(atNext).toBe(0);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: main の会話だけ。subagent / teammate の turn の開始、その
+  // turn の間の値の変化、その会話の行では足さない。
+  test("an agent's turn and an agent's rows get nothing", async () => {
+    const { fake } = await started({ session_login: OLD, login: NOW });
+    const agent = "at1-fb91eca8f7775f8a";
+    fake.agents.push({ id: agent, description: "d", type: "general-purpose", status: "running" });
+    await turnStart(fake, agent);
+    await push(fake, NOW);
+    expect(notes(fake)).toEqual([]);
+    await turnComplete(fake, agent);
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+    expect(fake.agentAppends).toEqual([]);
+  });
+
+  // 何を保証するか: slash command の送信では判定しない (built-in は turn を
+  // 始めないことがあり、/clear は終える会話に文を残す)。command が turn を
+  // 始めれば、その turn.start で足す。
+  test("a slash command's submission is passed over, and its turn decides", async () => {
+    const { fake } = await started(LEFT);
+    await fire(
+      fake,
+      "prompt.submit",
+      { ...submitted("/model"), command: { name: "model", args: "" } },
+      entered,
+    );
+    expect(notes(fake)).toEqual([]);
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 先に分かっていた main の turn の開始 (prompt.submit も配達の
+  // 行も経ない turn) でも足す。
+  test("a main turn that starts with no prompt gets it at its start", async () => {
+    const { fake } = await started(LEFT);
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 足せなかった時 (append の失敗、上の plugin の拒否) は印を
+  // 戻し、次の判定で足す。プロンプトはそのまま入る。
+  test("one that does not go in is logged and tried again at the next decision", async () => {
+    const { fake } = await started(LEFT);
+    const session = fake.$.session;
+    fake.$.session = {
+      ...session,
+      append: async () => {
+        throw new Error("refused: no conversation");
+      },
+    };
+    expect(await prompt(fake, "one")).toEqual({ text: "one" });
+    expect(fake.logs).toContain("ccmsg: login note not added: Error: refused: no conversation");
+    fake.$.session = { ...session, append: async () => ({ deny: "not now" }) };
+    await prompt(fake, "two");
+    expect(fake.logs).toContain("ccmsg: login note not added: not now");
+    fake.$.session = session;
+    await prompt(fake, "three");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: composer の無いセッション (-p) には足さない。
+  test("a session with no composer (-p) gets none", async () => {
+    const fake = fakeEngine({ logins: () => LEFT });
+    registerOn(fake);
+    await fire(
+      fake,
+      "session.start",
+      { ...START, isInteractive: false, surface: null },
+      async () => ({}),
+    );
+    await prompt(fake, "one");
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([]);
   });
 });
 

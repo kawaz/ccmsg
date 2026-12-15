@@ -32,6 +32,7 @@ import {
   type LlmStatusReport,
   type LoginIdentity,
   type PingResponse,
+  type RunLogins,
   type Paths,
   type PeerInfo,
   type HelloRequest,
@@ -2793,6 +2794,21 @@ function loginFields(daemon: Daemon): Pick<PingResponse, "login" | "current_logi
   };
 }
 
+/** The logins a module_hello's reply carries (DR-0074 §18): the session's
+ * process's, read from the connection the run named itself on (the pipe is
+ * a child of the session's process, §7), with the daemon's own and its
+ * latest read of the current login. */
+function runLoginFields(daemon: Daemon, conn: Conn): RunLogins {
+  const own = daemon.login.own;
+  const asid = conn.peerAsid;
+  return {
+    ...(own !== undefined && asid !== undefined
+      ? { session_login: { bootsessionuuid: own.bootsessionuuid, asid } }
+      : {}),
+    ...loginFields(daemon),
+  };
+}
+
 /** `context_used` for one sid: `tokens / window` of its hooks module's facts, to 2 decimals. Not in peersCompareKey: it moves with every reply, and a push of the whole list for it would follow every turn of every session; a `peers` reply reads it as of now, and any push carries it as of then. */
 function withContextUsed(daemon: Daemon, sid: string): Pick<PeerInfo, "context_used"> {
   const context = daemon.sessionFacts.get(sid)?.context;
@@ -3316,16 +3332,19 @@ export function createLoginWatch(
 }
 
 /** Push the daemon's new read of the current login to every user-role
- * subscriber (DR-0074 §9, §12). Never to a session: a change of login is not
- * told to any conversation (DR-0074 §16). */
+ * subscriber (DR-0074 §9, §12), and on every hooks module's pipe the daemon
+ * took a name on, whose module decides its note from it (§18). Nothing goes
+ * into a conversation from here (§16). */
 function broadcastCurrentLogin(daemon: Daemon, current: CurrentLoginRead): void {
+  const event = {
+    ev: "current_login",
+    ...(current !== undefined ? { current_login: current } : {}),
+  } as const;
   for (const sub of daemon.subscribers) {
-    if (sub.identity?.role === "user") {
-      send(sub, {
-        ev: "current_login",
-        ...(current !== undefined ? { current_login: current } : {}),
-      });
-    }
+    if (sub.identity?.role === "user") send(sub, event);
+  }
+  for (const conn of daemon.connections) {
+    if (conn.moduleRun !== undefined) writeOnPipe(daemon, conn, wireLine(event));
   }
 }
 
@@ -3998,8 +4017,10 @@ async function nameModuleRun(
   conn.moduleRun = runner;
   conn.sessionProtocol = req.protocol;
   // The reply goes out before the facts are asked: the module reads the name
-  // as taken before the first of the requests on its pipe.
-  send(conn, { ok: true });
+  // as taken before the first of the requests on its pipe. It carries the
+  // logins the module decides its note on a process left in another login by
+  // (DR-0074 §18).
+  send(conn, { ok: true, ...runLoginFields(daemon, conn) });
   refreshReadiness(daemon);
   // A live run is a process of the session (DR-0080 §1). Only its naming is
   // taken here: a run going is no end of the process, which the next round

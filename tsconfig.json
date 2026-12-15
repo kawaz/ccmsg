@@ -26,6 +26,7 @@
       "@ccmsg/protocol/json-value": ["./packages/protocol/src/json-value.ts"],
       "@ccmsg/protocol/landed-prompts": ["./packages/protocol/src/landed-prompts.ts"],
       "@ccmsg/protocol/launch": ["./packages/protocol/src/launch.ts"],
+      "@ccmsg/protocol/login-identity": ["./packages/protocol/src/login-identity.ts"],
       "@ccmsg/protocol/module-op": ["./packages/protocol/src/module-op.ts"],
       "@ccmsg/protocol/nothing-to-reply": ["./packages/protocol/src/nothing-to-reply.ts"],
       "@ccmsg/protocol/parse": ["./packages/protocol/src/parse.ts"],

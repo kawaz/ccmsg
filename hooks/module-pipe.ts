@@ -31,6 +31,11 @@
 //   run's name on the pipe. Each is run (daemon-requests.ts) and answered on
 //   the pipe it came on, as `sidecar_reply`; a pipe that ended first drops
 //   the reply, and the daemon takes its request as unconfirmed (Q6).
+// - The logins (DR-0074 §18): the daemon's reply to a name it took carries
+//   the login of the session's process, its own and the current one, and it
+//   pushes each new read of the current login on the pipe. They are held for
+//   the pipe while it is named (pipeLogins), and told to what listens for
+//   them (login-note.ts).
 // - A daemon from before the pipe's name refuses it as an op it does not
 //   know: the pipe is then outdated, and asks nothing of it (Q5).
 // - Opening again: a pipe that ends (the daemon stopped, the pipe was
@@ -50,6 +55,12 @@ import {
   TOOL_REPLY_WAIT_MS,
   unknownOpRefusalMsg,
 } from "@ccmsg/protocol/module-op";
+import {
+  type CurrentLogin,
+  CurrentLoginStreamEventSchema,
+  type RunLogins,
+  RunLoginsSchema,
+} from "@ccmsg/protocol/login-identity";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
@@ -214,6 +225,14 @@ interface OpenPipe {
   /** The daemon refused the name as an op it does not know. */
   outdated: boolean;
   ended: boolean;
+  /** The logins the daemon's reply to the last name it took said
+   * (DR-0074 §18). */
+  logins?: RunLogins;
+  /** The current login the daemon last pushed on this pipe, as new as any
+   * reply's: the daemon pushes every read that changed it on a pipe it took
+   * a name on, so a push read before a reply says what the reply says, and
+   * one read after it is newer. */
+  pushedCurrent?: { readonly current_login?: CurrentLogin };
 }
 
 export interface PipeState {
@@ -246,6 +265,9 @@ export interface PipeState {
      * the module told the one before (the watch's registrations, DR-0077
      * §17). */
     namedListeners: (() => void)[];
+    /** What runs whenever the daemon tells the logins anew (pipeLogins):
+     * at every name it takes, and at every current login it pushes. */
+    loginListeners: (() => void)[];
   };
 }
 
@@ -257,6 +279,7 @@ export function newPipeState(): PipeState {
       unavailable: false,
       namedWaiters: [],
       namedListeners: [],
+      loginListeners: [],
     },
   };
 }
@@ -327,6 +350,25 @@ const ModuleRequestLineSchema = jsonText(ModuleRequestEnvelopeSchema);
 
 /** The daemon's reply to a name it took. */
 const NamedTextSchema = jsonText(v.looseObject({ ok: v.literal(true) }));
+/** The logins that reply carries (DR-0074 §18); a daemon from before them
+ * carries none. */
+const NamedLoginsTextSchema = jsonText(RunLoginsSchema);
+const CurrentLoginLineSchema = jsonText(CurrentLoginStreamEventSchema);
+
+/** The logins the daemon told on the pipe open now, while it has the run's
+ * name there (DR-0074 §18): those of its reply to the name, with the current
+ * login it pushed since. Undefined while no pipe is named: the daemon of a
+ * pipe opened again tells them anew. */
+export function pipeLogins(state: PipeState): RunLogins | undefined {
+  const open = state.modulePipe.open;
+  if (open === undefined || !isNamed(state) || open.logins === undefined) return undefined;
+  const pushed = open.pushedCurrent;
+  if (pushed === undefined) return open.logins;
+  const { current_login: _told, ...held } = open.logins;
+  return pushed.current_login === undefined
+    ? held
+    : { ...held, current_login: pushed.current_login };
+}
 
 /** The part of the plugin's package.json the name reads: the version the
  * plugin's `ccmsg version` prints. */
@@ -511,11 +553,41 @@ function takeLine($: Engine, state: PipeHost, open: OpenPipe, line: string): voi
   }
   const push = parseWith(PushLineSchema, line);
   if (push.ok && push.value.ev === "restarting") return;
+  if (push.ok && push.value.ev === "current_login") {
+    takeCurrentLogin($, state, open, line);
+    return;
+  }
   if (push.ok && push.value.ev === MODULE_REQUEST_EVENT) {
     takeRequest($, state, open, line);
     return;
   }
   $.ui.log(`ccmsg pipe: dropped a line: ${line.slice(0, 200)}`, { to: "debug" });
+}
+
+/** The current login the daemon pushed on `open` (DR-0074 §18): held over
+ * what its replies said, and told to what listens for the logins. */
+function takeCurrentLogin($: Engine, state: PipeState, open: OpenPipe, line: string): void {
+  const read = parseWith(CurrentLoginLineSchema, line);
+  if (!read.ok) {
+    $.ui.log(`ccmsg pipe: dropped a current login that does not read: ${read.failure.summary}`, {
+      to: "debug",
+    });
+    return;
+  }
+  const { current_login } = read.value;
+  open.pushedCurrent = current_login === undefined ? {} : { current_login };
+  if (state.modulePipe.open === open) tellLogins($, state);
+}
+
+/** Run what listens for the logins, each caught on its own. */
+function tellLogins($: Engine, state: PipeState): void {
+  for (const listener of state.modulePipe.loginListeners) {
+    try {
+      listener();
+    } catch (e) {
+      $.ui.log(`ccmsg pipe: a listener of the logins failed: ${errorText(e)}`, { to: "debug" });
+    }
+  }
 }
 
 /** A request of the daemon's, which came on `open` as the `module_request`
@@ -827,9 +899,17 @@ async function nameRun(
     if (parseWith(NamedTextSchema, asked.text).ok) {
       open.taken = sid;
       open.terminal = hello.hyoui_session_id;
+      const logins = parseWith(NamedLoginsTextSchema, asked.text);
+      open.logins = logins.ok ? logins.value : {};
+      if (!logins.ok) {
+        $.ui.log(`ccmsg pipe: the logins of the name do not read: ${logins.failure.summary}`, {
+          to: "debug",
+        });
+      }
       $.ui.log(`ccmsg pipe: the run is named as ${sid}`, { to: "debug" });
       for (const named of state.modulePipe.namedWaiters.splice(0)) named();
       for (const listener of state.modulePipe.namedListeners) listener();
+      tellLogins($, state);
       return;
     }
     const refused = parseWith(RefusalTextSchema, asked.text);
