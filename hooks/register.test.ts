@@ -6311,9 +6311,24 @@ describe("the note on a process left in another login", () => {
     await untilNamed(fake);
     return { fake, told };
   };
-  const notes = (fake: Fake) => fake.appended.filter((text) => text === LOGIN_NOTE);
+  /** What each prompt that entered carried beside it (`context`), by fake. */
+  const contexts = new WeakMap<Fake, string[]>();
+  const ContextSchema = v.looseObject({ context: v.optional(v.array(v.string())) });
+  /** A prompt's `next` that enters it, keeping what it carries beside it. */
+  const entering =
+    (fake: Fake) =>
+    async (e: { text: string }): Promise<{ text: string }> => {
+      const read = parseWith(ContextSchema, e);
+      if (!read.ok) throw new Error(read.failure.summary);
+      contexts.set(fake, [...(contexts.get(fake) ?? []), ...(read.value.context ?? [])]);
+      return entered(e);
+    };
+  /** The notes the model got: rows appended, and entries a prompt that
+   * entered carried. */
+  const notes = (fake: Fake) =>
+    [...fake.appended, ...(contexts.get(fake) ?? [])].filter((text) => text === LOGIN_NOTE);
   const prompt = (fake: Fake, text: string) =>
-    fire(fake, "prompt.submit", submitted(text), entered);
+    fire(fake, "prompt.submit", submitted(text), entering(fake));
   const turnStart = (fake: Fake, agentId?: string) =>
     fire(
       fake,
@@ -6347,21 +6362,85 @@ describe("the note on a process left in another login", () => {
   });
 
   // 何を保証するか: セッションだけが別のログインにあり、daemon が現在のログインに
-  // ある時、プロンプトが入る前 (next の前) に 1 回足す。同じ現在のログインの間は、
-  // 続くプロンプト・turn の開始では足さない。
-  test("goes in before the first prompt while the session alone is in another login, once", async () => {
+  // ある時、最初のプロンプトがその横 (context) に運ぶ。会話の行としては足さない
+  // (プロンプトが拒まれた時に行だけが残るため)。同じ現在のログインの間は、続く
+  // プロンプト・turn の開始では足さない。
+  test("rides the first prompt while the session alone is in another login, once", async () => {
     const { fake } = await started(LEFT);
-    let atNext: string[] = [];
-    await fire(fake, "prompt.submit", submitted("one"), async (e) => {
-      atNext = notes(fake);
-      return entered(e);
+    let carried: unknown;
+    await fire(
+      fake,
+      "prompt.submit",
+      { ...submitted("one"), context: ["another plugin's"] },
+      async (e) => {
+        carried = e;
+        return entering(fake)(e);
+      },
+    );
+    expect(carried).toEqual({
+      ...submitted("one"),
+      context: ["another plugin's", LOGIN_NOTE],
     });
-    expect(atNext).toEqual([LOGIN_NOTE]);
+    expect(fake.appended.filter((text) => text === LOGIN_NOTE)).toEqual([]);
     await turnStart(fake);
     await turnComplete(fake);
     await prompt(fake, "two");
     await turnStart(fake);
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 拒まれたプロンプト (下の hook が drop した) はターンを始めない
+  // ので、案内を会話に残さず、印も付けない。次に入るプロンプトが案内を運ぶ。
+  test("a dropped prompt leaves no note and no mark", async () => {
+    const { fake } = await started(LEFT);
+    expect(
+      await fire(fake, "prompt.submit", submitted("one"), async () => ({ drop: "no" })),
+    ).toEqual({ drop: "no" });
+    expect(notes(fake)).toEqual([]);
+    await prompt(fake, "two");
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 拒まれた teammate の配達 (行が deny で会話に入らない) には
+  // 足さず、印も付けない。次に入った配達の後に足す。
+  test("a refused teammate's delivery gets no note and leaves no mark", async () => {
+    const { fake } = await started(LEFT);
+    const row = {
+      uuid: "u1",
+      door: "note",
+      origin: { kind: "engine" },
+      message: {
+        type: "user",
+        role: "user",
+        content: [
+          { type: "text", text: '<teammate-message teammate_id="t1">\nhi\n</teammate-message>' },
+        ],
+      },
+    };
+    await fire(fake, "session.append", row, async () => ({ deny: "no" }));
+    expect(notes(fake)).toEqual([]);
+    await fire(fake, "session.append", row, async () => ({ message: {}, uuid: "stored" }));
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: 「現在のログインに対して 1 度だけ」。現在のログインが A → B → A
+  // と戻っても、A にはもう足さない (足したログインをすべて覚える)。
+  test("a login it was said for is not told again when it is the current one again", async () => {
+    const { fake, told } = await started(LEFT);
+    await prompt(fake, "one");
+    told.value = { session_login: OLD, login: NEXT, current_login: NEXT };
+    await reopenPipe(fake);
+    await prompt(fake, "two");
+    expect(notes(fake)).toEqual([LOGIN_NOTE, LOGIN_NOTE]);
+    // NOW is the current login again, with the daemon in it, told at the
+    // next name (here the one a /clear makes on the same pipe).
+    told.value = LEFT;
+    fake.sid.value = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    await fire(fake, "command.run", command("clear"), async () => ({}));
+    await untilNameOn(fake, 1, fake.sid.value);
+    await prompt(fake, "three");
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE, LOGIN_NOTE]);
   });
 
   // 何を保証するか: 足さない場合。セッションが現在のログインにある、daemon も
@@ -6535,9 +6614,9 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 足せなかった時 (append の失敗、上の plugin の拒否) は印を
-  // 戻し、次の判定で足す。プロンプトはそのまま入る。
-  test("one that does not go in is logged and tried again at the next decision", async () => {
+  // 何を保証するか: 行として足せなかった時 (append の失敗、上の plugin の拒否)
+  // は印を戻し、次の判定で足す。
+  test("a row that does not go in is logged and tried again at the next decision", async () => {
     const { fake } = await started(LEFT);
     const session = fake.$.session;
     fake.$.session = {
@@ -6546,13 +6625,32 @@ describe("the note on a process left in another login", () => {
         throw new Error("refused: no conversation");
       },
     };
-    expect(await prompt(fake, "one")).toEqual({ text: "one" });
+    await turnStart(fake);
     expect(fake.logs).toContain("ccmsg: login note not added: Error: refused: no conversation");
     fake.$.session = { ...session, append: async () => ({ deny: "not now" }) };
-    await prompt(fake, "two");
+    await turnStart(fake);
     expect(fake.logs).toContain("ccmsg: login note not added: not now");
     fake.$.session = session;
-    await prompt(fake, "three");
+    await turnStart(fake);
+    expect(notes(fake)).toEqual([LOGIN_NOTE]);
+  });
+
+  // 何を保証するか: プロンプトの submit が失敗した (next が throw した) 時は印を
+  // 戻し、失敗はそのまま engine に返す (hook の .catch が受ける)。
+  test("a submit that throws takes the mark back", async () => {
+    const { fake } = await started(LEFT);
+    await prompt(fake, "first");
+    const { fake: other } = await started(LEFT);
+    const caught = await fire(other, "prompt.submit", submitted("one"), async () => {
+      throw new Error("beneath failed");
+    }).then(
+      () => "settled",
+      (e: unknown) => errorText(e),
+    );
+    expect(caught).toBe("Error: beneath failed");
+    expect(other.logs).toContain("ccmsg: login note not added: Error: beneath failed");
+    await prompt(other, "two");
+    expect(notes(other)).toEqual([LOGIN_NOTE]);
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 

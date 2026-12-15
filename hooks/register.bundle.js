@@ -5392,9 +5392,9 @@ async function noteIdleNotifications($, input) {
 
 var LOGIN_NOTE = `現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。${CCMSG_TOOLS.session} で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。`;
 function newLoginNoteState() {
-  return { loginNote: { mainTurn: false, listening: false } };
+  return { loginNote: { noted: [], mainTurn: false, listening: false } };
 }
-function loginNoteDue(logins, notedFor) {
+function loginNoteDue(logins, noted) {
   if (logins === undefined)
     return;
   const { session_login: session, login: daemon, current_login: current } = logins;
@@ -5404,36 +5404,73 @@ function loginNoteDue(logins, notedFor) {
     return;
   if (sameLogin(session, current) || !sameLogin(daemon, current))
     return;
-  if (notedFor !== undefined && sameLogin(notedFor, current))
+  if (noted.some((login) => sameLogin(login, current)))
     return;
   return current;
 }
 var LoginPromptInputSchema = looseObject({
-  command: optional(looseObject({ name: string() }))
+  command: optional(looseObject({ name: string() })),
+  context: optional(array(string()))
 });
-var AppendDenySchema2 = looseObject({ deny: optional(string()) });
-async function noteLogin($, state) {
+var DenySchema = looseObject({ deny: string() });
+var DropSchema = looseObject({ drop: string() });
+function markDue(state) {
   if (state.interactive !== true)
     return;
-  const before = state.loginNote.notedFor;
-  const due = loginNoteDue(pipeLogins(state), before);
+  const due = loginNoteDue(pipeLogins(state), state.loginNote.noted);
+  if (due !== undefined)
+    state.loginNote.noted.push(due);
+  return due;
+}
+function unmark($, state, due, why) {
+  const at = state.loginNote.noted.indexOf(due);
+  if (at >= 0)
+    state.loginNote.noted.splice(at, 1);
+  $.ui.log(`ccmsg: login note not added: ${why}`, { to: "debug" });
+}
+async function noteLogin($, state) {
+  const due = markDue(state);
   if (due === undefined)
     return;
-  state.loginNote.notedFor = due;
-  const unmark = (why) => {
-    if (state.loginNote.notedFor === due)
-      state.loginNote.notedFor = before;
-    $.ui.log(`ccmsg: login note not added: ${why}`, { to: "debug" });
-  };
   try {
-    const appended = parseWith(AppendDenySchema2, await $.session.append({
+    const refused = parseWith(DenySchema, await $.session.append({
       message: { type: "user", content: [{ type: "text", text: LOGIN_NOTE }] }
     }));
-    if (appended.ok && appended.value.deny !== undefined)
-      unmark(appended.value.deny);
+    if (refused.ok)
+      unmark($, state, due, refused.value.deny);
   } catch (e) {
-    unmark(errorText(e));
+    unmark($, state, due, errorText(e));
   }
+}
+async function loginDelivered($, state, result) {
+  if (parseWith(DenySchema, result).ok)
+    return;
+  await noteLogin($, state);
+}
+async function submitWithLoginNote($, state, e, next) {
+  const read = parseWith(LoginPromptInputSchema, e);
+  if (!read.ok) {
+    $.ui.log(`ccmsg: prompt.submit not read for the login note: ${read.failure.summary}`, {
+      to: "debug"
+    });
+    return next(e);
+  }
+  if (read.value.command !== undefined)
+    return next(e);
+  const due = markDue(state);
+  if (due === undefined)
+    return next(e);
+  let result;
+  try {
+    result = await next({ ...e, context: [...read.value.context ?? [], LOGIN_NOTE] });
+  } catch (error) {
+    unmark($, state, due, errorText(error));
+    throw error;
+  }
+  const dropped = parseWith(DropSchema, result);
+  if (dropped.ok)
+    unmark($, state, due, `the prompt was dropped: ${dropped.value.drop}`);
+  return result;
 }
 async function loginTurnStarted($, state) {
   state.loginNote.mainTurn = true;
@@ -6851,19 +6888,15 @@ function registerBus(on, state) {
     }),
     concern("login-note", IdleNoteInputSchema, {
       when: isMainMailboxRow,
-      after: () => noteLogin($, state)
+      after: (_input, result) => loginDelivered($, state, result)
     }),
     concern("conversation-append", LoopRowInputSchema, {
       when: (input) => input.door === "tool-result",
       before: (input) => toolResultHeard(state, input)
     })
   ])).catch(async (_$, e, next) => next(e));
-  on("prompt.submit", async ($, e, next) => fanOut($, e, next, "prompt.submit", [
+  on("prompt.submit", async ($, e, next) => fanOut($, e, (entering) => submitWithLoginNote($, state, entering, next), "prompt.submit", [
     concern("guidance", AnyInputSchema, { before: () => guide($, state) }),
-    concern("login-note", LoginPromptInputSchema, {
-      when: (input) => input.command === undefined,
-      before: () => noteLogin($, state)
-    }),
     concern("request-override", PromptSubmitInputSchema, {
       when: (input) => input.origin?.kind === "composer",
       before: (input) => promptSubmitting($, state, input),

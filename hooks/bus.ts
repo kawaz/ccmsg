@@ -71,11 +71,11 @@ import { guide, sweepGuided, unguide } from "./guidance.ts";
 import { IdleNoteInputSchema, isMainMailboxRow, noteIdleNotifications } from "./idle-note.ts";
 import {
   listenForLogins,
-  LoginPromptInputSchema,
+  loginDelivered,
   type LoginNoteState,
   loginTurnEnded,
   loginTurnStarted,
-  noteLogin,
+  submitWithLoginNote,
 } from "./login-note.ts";
 import {
   composerCleared,
@@ -483,10 +483,11 @@ export function registerBus(on: On, state: BusState): void {
         after: (input) => noteIdleNotifications($, input),
       }),
       // A teammate's delivery starts a main turn with no prompt.submit: the
-      // note goes in once the row is in, as the idle note does (DR-0074 §18).
+      // note goes in once the row is in, as the idle note does, and not after
+      // a row that was refused (DR-0074 §18).
       concern("login-note", IdleNoteInputSchema, {
         when: isMainMailboxRow,
-        after: () => noteLogin($, state),
+        after: (_input, result) => loginDelivered($, state, result),
       }),
       // As it is heard: the request that sends a tool result back is built
       // after it, and carries a text appended before (conversation-append.ts).
@@ -496,30 +497,34 @@ export function registerBus(on: On, state: BusState): void {
       }),
     ]),
   ).catch(async (_$, e, next) => next(e));
+  // The note on a process left in another login rides the prompt itself
+  // (its `context`), so a prompt dropped beneath takes it with it
+  // (DR-0074 §18).
   on("prompt.submit", async ($, e, next) =>
-    fanOut($, e, next, "prompt.submit", [
-      // Before the prompt goes in, so its request carries the guidance.
-      concern("guidance", AnyInputSchema, { before: () => guide($, state) }),
-      // Likewise the note on a process left in another login (DR-0074 §18).
-      concern("login-note", LoginPromptInputSchema, {
-        when: (input) => input.command === undefined,
-        before: () => noteLogin($, state),
-      }),
-      // Ahead of the submit, so the turn's first request, which may come
-      // before the submit settles, carries the one-shot override; taken back
-      // when the submit is dropped.
-      concern("request-override", PromptSubmitInputSchema, {
-        when: (input) => input.origin?.kind === "composer",
-        before: (input) => promptSubmitting($, state, input),
-        after: (input, result) => promptSubmitSettled($, state, input, result),
-      }),
-      // A filled prompt is accepted once its submit from the composer went
-      // through; the person gets their draft back then.
-      concern("prompt-send", PromptSubmitInputSchema, {
-        when: (input) => input.origin?.kind === "composer",
-        after: (input, result) => promptSubmitted($, state, input, result),
-      }),
-    ]),
+    fanOut(
+      $,
+      e,
+      (entering: typeof e) => submitWithLoginNote($, state, entering, next),
+      "prompt.submit",
+      [
+        // Before the prompt goes in, so its request carries the guidance.
+        concern("guidance", AnyInputSchema, { before: () => guide($, state) }),
+        // Ahead of the submit, so the turn's first request, which may come
+        // before the submit settles, carries the one-shot override; taken back
+        // when the submit is dropped.
+        concern("request-override", PromptSubmitInputSchema, {
+          when: (input) => input.origin?.kind === "composer",
+          before: (input) => promptSubmitting($, state, input),
+          after: (input, result) => promptSubmitSettled($, state, input, result),
+        }),
+        // A filled prompt is accepted once its submit from the composer went
+        // through; the person gets their draft back then.
+        concern("prompt-send", PromptSubmitInputSchema, {
+          when: (input) => input.origin?.kind === "composer",
+          after: (input, result) => promptSubmitted($, state, input, result),
+        }),
+      ],
+    ),
   ).catch(async (_$, e, next) => next(e));
   // A bash mode command raises no prompt.submit: its Enter shows as the
   // composer emptied (`origin.kind: "clear"`), which accepts it.
