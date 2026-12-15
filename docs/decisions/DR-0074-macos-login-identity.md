@@ -1,6 +1,6 @@
 # DR-0074: セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持し、「現在のログイン」との違いを警告し、daemon を現在のログインで起動し直し、別のログインに残ったセッションのエージェントに 1 回案内する
 
-- Status: Accepted (2026-12-08) — §1〜§3・§5 と Q1〜Q7 は kawaz 裁定済み (2026-12-08)、§4 と §18 は kawaz 2026-12-15 の指示 — ✅ 実装済み (Web UI の §14・§15: `login-warning.ts` の `loginWarningOf`、`components/LoginWarning.tsx` の `StatusLoginWarning` / `TimelineLoginNotice`、store の `daemonLogins`、app.css の `.status-login-elsewhere` / `.status-login-warning` / `.tl-login-notice`。§18: `hooks/login-note.ts` の `LOGIN_NOTE`・`loginNoteDue`、`hooks/module-pipe.ts` の `pipeLogins`) — 未決: §18 の文が遠隔接続の端末で起動したセッション (Q7) に成り立たない件 (kawaz に確認中)
+- Status: Accepted (2026-12-08) — §1〜§3・§5 と Q1〜Q7 は kawaz 裁定済み (2026-12-08)、§4 と §18 は kawaz 2026-12-15 の指示 — ✅ 実装済み (Web UI の §14・§15: `login-warning.ts` の `loginWarningOf`、`components/LoginWarning.tsx` の `StatusLoginWarning` / `TimelineLoginNotice`、store の `daemonLogins`、app.css の `.status-login-elsewhere` / `.status-login-warning` / `.tl-login-notice`。§18: `hooks/login-note.ts` の `LOGIN_NOTE`・`loginNoteDue`、`hooks/module-pipe.ts` の `pipeLogins`)
 - Date: 2026-12-08
 
 「Decision」は kawaz 2026-12-08 と 2026-12-15 の要件をそのまま記載したものと、未決の問いへの裁定 (「裁定」)。「Decision の細部 (起草者 2026-12-08)」は、要件を実現するために起草者が設計したもので、裁定で確定した部分はその節に記載する。調査の記録は [findings 2026-12-08-macos-login-identity](../findings/2026-12-08-macos-login-identity.md) (以下 findings) にある。本 DR で「ログイン」は `bootsessionuuid` と `asid` の組を指し、「現在のログイン」は daemon と同じ利用者の GUI のログインを指す (§9)。
@@ -240,7 +240,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
   - 本体の `turn.start` の前。上の 2 つを経ずに始まったターンのため。本体の `turn.start` で足した行は、そのターンの最初の request に含まれないことがあり (findings 2026-11-26-idle-notification-events の 3 節)、その場合は次の request が含む
   - 本体のターンの間に daemon が値を言い直した時 (名乗り直しの応答と `current_login` の push)。長いターンの途中で daemon が入れ替わった場合に、ターンの終わりを待たずに足す。本体のターンの間に足した行は、そのターンの次の request が含む (同 findings の 3 節の `RA`)
 - 本体がターンの間に無い時に値が変わった場合は足さず、次のターンの開始で判定する。ターンの間に無い本体に足した行はターンを起こさず次のターンを待つが、その間に利用者がセッションを再起動した場合に、再起動の後の request が古い案内を含むかは未確認のため
-- 未決 (kawaz に確認中): 遠隔接続の端末で起動したセッションも条件を満たす (Q7、daemon は `asid` のみを比べ、遠隔接続かを区別しない)。文の「ログインを跨いで生存しており」はその場合に成り立たない
+- 遠隔接続の端末で起動したセッションも同じ条件で足す (kawaz 2026-12-15)。daemon は `asid` のみを比べ、遠隔接続かを区別しない。案内を受けたセッションが自身を再起動すると daemon が開き直すため、daemon と同じログインになる
 
 ## 影響を受ける既存の記述
 
@@ -298,7 +298,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - macOS 以外では、値を保持せず、警告と daemon の再起動を行わない
 - 別のログインに残ったセッションのエージェントは、daemon が現在のログインに入れ替わった後の最初のターン (ターンの途中で入れ替わった場合はそのターンの次の request) で、再起動で正常化できることを知る。再起動の時機はエージェントが決める
 - 案内の印は module の 1 回の読み込みの間のみ保持するため、`/clear` の後の会話には同じ現在のログインの間は足さず、compaction で要約から落ちても足し直さない。プロセスを再起動せずに module が読み込み直された場合 (plugin の更新など) は、同じ現在のログインでももう 1 度足す
-- 遠隔接続の端末で起動したセッションにも、事実と合わない文 (「ログインを跨いで生存しており」) で案内が入る。そのセッションが自身を再起動すると、daemon が Session Launcher の起動コマンドで開き直すため ([DR-0028](./DR-0028-session-kill.md) の restart)、遠隔接続の端末からは離れる (未決、kawaz に確認中)
+- 遠隔接続の端末で起動したセッションにも同じ文で案内が入る。そのセッションが自身を再起動すると、daemon が Session Launcher の起動コマンドで開き直すため ([DR-0028](./DR-0028-session-kill.md) の restart)、遠隔接続の端末からは離れ、daemon と同じログインで動く
 - `PROTOCOL_VERSION` の minor を上げるため、更新前に起動したセッションは Web UI で ccmsg の版が黄色になる (セッションの再起動で解消する)。更新前の module は `current_login` の push を読み捨てる (debug log に 1 行)
 - ログアウト・ログインをまたいだ挙動の多くは一次資料からの推定であり、所有者の実機確認 (findings) で `launchctl print` が旧ログインの daemon から動作しないと判明した場合は、Q3 の C (`auditon(A_GETSINFO_ADDR)` の走査) を併用する
 
