@@ -46,7 +46,7 @@ flowchart LR
   - 属性は `count`、`plus="none"`、`layout="block"` を指定し、`label` は付けない (アクセシブルネームは外側の link / `role="img"` span の `aria-label` に数を含めて付与)
   - 数の背景色は `.notif-badges` の `--badge-bg` でデモ既定の `oklch(0.588 0.21 27)` を渡す。その他は部品既定 (1.25 倍正方形の箱、1.15 倍絵文字、右下に赤角丸 + 白数字、`::after` 描画のため数の有無でレイアウト変化なし)
 - バッジの link は `<emoji-badge>` のみを包み余白を持たない。間隔は置き場 class で分ける:
-  - TL ツールバー (`tl-toolbar-badges`): 正方形ボックス (kawaz 2026-11-20)、間隔 `--space-6` (kawaz 2026-12-03)
+  - TL ツールバー (`tl-toolbar-badges`): 正方形ボックス (kawaz 2026-11-20)、間隔 `--space-8` (kawaz 2026-12-15)
   - Sessions 行 (`session-row-badges`): 数の右はみ出し分 (`0.2em`) だけ空けて後続絵文字との重なりを防ぐ
 - 選択中 (URL の `filter` に一致、TL ツールバーのみ): `aria-current="true"` を付け、link 外へ縦 2px・横 4px はみ出す `::before` (`inset: -2px -4px`、`pointer-events: none`、`z-index: -1`、色 `--accent-border`) で面を塗る (kawaz 2026-11-22)。行高・箱幅・当たり判定は広げず、隣のバッジにも干渉しない
 - 🔔 と 🔐 は排他 (§9 U2)。各バッジは `<a href>` とし、中クリックで別タブに開ける

@@ -3252,10 +3252,11 @@ a.composer-attachment-label:hover {
   gap: var(--space-4);
 }
 
-/* TL ツールバー左端のバッジ群。ボタン行の中央に揃え、間隔は詰めた --space-6 にする。 */
+/* TL ツールバー左端のバッジ群。ボタン行の中央に揃え、間隔は --space-8 にする
+ * (選択中の面が左右に 4px ずつはみ出すので、隣の絵文字との間に地が残る幅)。 */
 .tl-toolbar-badges {
   align-self: center;
-  gap: var(--space-6);
+  gap: var(--space-8);
   margin-right: var(--space-4);
 }
 
@@ -4809,8 +4810,16 @@ button.session-tab {
  * 並ぶボタンの数に関わらず右端に留まる。狭い幅でも 2 つを分けずに折り返す。 */
 .tl-toolbar-end {
   display: flex;
-  gap: var(--space-8);
+  gap: var(--space-4);
   margin-left: auto;
+}
+
+/* ⤒ ⤓ は記号 1 字なので、文字のボタンの横の余白を持たせず、ツールバーの
+ * ボタンの高さ (1 行 + 上下の余白 + 枠) と同じ幅の正方形にする。 */
+.tl-toolbar-end button {
+  box-sizing: border-box;
+  inline-size: calc(1lh + 2 * var(--space-4) + 2px);
+  padding-inline: 0;
 }
 
 /* 狭い幅 (スマホ) で検索条件のチップが 1 つの時は、チップを縮めて ⤒ ⤓ まで

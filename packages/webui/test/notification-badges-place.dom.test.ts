@@ -60,11 +60,11 @@ async function mount(place: "tl-toolbar-badges" | "session-row-badges"): Promise
 describe("NotificationBadges by place", () => {
   // TL ツールバーのバッジリンクは余白を持たず、正方形サイズは `<emoji-badge>` 自身の
   // ボックスで決まる (stacked-labels.dom.test.ts、実寸は e2e/emoji-badge.e2e.ts)。
-  // バッジ間隔は --space-6 (0.35rem)、選択中ハイライトはリンク外へはみ出す ::before で描き
+  // バッジ間隔は --space-8 (0.5rem)、選択中ハイライトはリンク外へはみ出す ::before で描き
   // リンク自身に枠・影は持たせない (擬似要素の実寸は e2e/tl-panels.e2e.ts で検証)。
   test("in the Timeline toolbar each link is its emoji's square with no room of its own, the links stand apart, and the selected one carries no frame of its own", async () => {
     const group = await mount("tl-toolbar-badges");
-    expect(getComputedStyle(group).gap).toBe("0.35rem");
+    expect(getComputedStyle(group).gap).toBe("0.5rem");
     const [bell, lock] = [...group.querySelectorAll<HTMLElement>(".notif-badge")];
     // The link is as big as its <emoji-badge>'s box, a square (kawaz
     // 2026-11-20): no padding and no size of its own.
