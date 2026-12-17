@@ -1,11 +1,11 @@
 ---
-title: gone-sessions のテストの一時ディレクトリが、全体の実行でまれに消されずに残る
+title: テストの一時ディレクトリが、全体の実行でまれに消されずに残る (gone- は修正済み、pi- が未特定)
 status: open
 category: bug
 created: 2026-12-15
 ---
 
-# gone-sessions のテストの一時ディレクトリが、全体の実行でまれに消されずに残る
+# テストの一時ディレクトリが、全体の実行でまれに消されずに残る (gone- は修正済み、pi- が未特定)
 
 ## 現象
 
@@ -33,10 +33,13 @@ error: 1 temp file(s) were not removed by the test that made them (the run remov
 
 2026-12-17 の `just ci` でも、同じ検査が 1 回落ちた (次の実行では出ない)。この時に残っていたのは `gone-` ではなく、`pi-cfg-*` と `/tmp/pi-*` (`packages/daemon/test/peer-harness.ts` などが作る一時ディレクトリ) だった。残るのは `gone-sessions` のテストに限らない。
 
+## `gone-` の原因 (2026-12-17、修正済み)
+
+`packages/daemon/test/gone-sessions.test.ts` の「another change leaves the wait under way, and starts one when there is none」が、待ちの `fire()` で保存を始めた後、書き終わりを待たずに終えていた。後始末 (`perTestTmpDir` の `afterEach`) が一時ディレクトリを消した後に保存が書き込み、`login-sessions/` ごと作り直されて残った。試験の最後で保存の書き終わりを待つ形に直した。2026-12-17 の `just push` の coverage でも同じ `gone-` の残りが 1 回出ている。
+
 ## 確かめていないこと
 
-- どのテストのディレクトリが残ったか (ファイル名の `F43D1F64-…100010` を使うテストの特定)
-- 残る理由 (保存の書き込みが後始末より後に終わる、など)
+- `pi-cfg-*` と `/tmp/pi-*` が残る原因 (こちらは未修正)
 
 ## 受け入れ条件
 

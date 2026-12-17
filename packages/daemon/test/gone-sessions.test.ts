@@ -236,6 +236,9 @@ describe("when the daemon saves", () => {
     saver.note([SID_A, SID_B]);
     expect(waits).toHaveLength(2);
     expect(waits[1]?.ms).toBe(SAVE_SETTLE_MS);
+    // fire が始めた保存の書き終わりを待つ。待たずに終えると、試験の後始末が一時
+    // ディレクトリを消した後に保存が書き、ディレクトリが作り直されて残る。
+    await saver.save();
   });
 
   // 予約した保存が来ると、その時点の peers の行を保存する (予約した時点の行ではない)。
