@@ -2,7 +2,7 @@
 
 > 🇬🇧 [README.md](./README.md)
 
-Claude Code セッションを束ねる中央デーモンと Web UI、およびセッション用プラグインのセット。単一ホスト上で動く複数の Claude Code セッションをブラウザから一覧・閲覧・操作でき、セッション間のメッセージ送信、音声通知、セッションの起動・再起動・停止、許可依頼、コメント返信、`agy` 会話委譲、コマンドの出力の変化の見張りを提供する。
+Claude Code セッションを束ねる中央デーモンと Web UI、およびセッション用プラグインのセット。単一ホスト上で動く複数の Claude Code セッションをブラウザから一覧・閲覧・操作でき、セッション間のメッセージ送信、音声通知、セッションの起動・再起動・停止、許可依頼、コメント返信、`agy` 会話委譲、コマンドの出力の変化の監視を提供する。
 
 ```mermaid
 flowchart LR
@@ -40,7 +40,7 @@ flowchart LR
 - **セッション間通信 (`send` / `peers`)** — セッション同士が直接メッセージを送り合い、daemon が宛先の peer messaging socket へ即時配送
 - **音声通知 (`say`) と許可依頼 (`permit`)** — エージェントからの通知や auto mode の許可依頼を macOS の音声読み上げと Web UI のバッジ（🔔 / 🔐）で通知
 - **セッション操作 (`session`) と `agy` 委譲 (`agy`)** — 設定した起動コマンド経由でのセッションの新規作成・continue・resume、動いているセッションの再起動と停止、および Antigravity CLI (`agy`) への非同期依頼
-- **コマンドの出力の見張り (`watch`)** — 登録したコマンドをセッションの環境で実行し、出力が変わった時だけその出力を、登録した会話（本体、subagent、teammate）に追加する。止まっている会話は起こす。時間の上限は無く、Status タブに登録の一覧と停止を出す（[DR-0077](./docs/decisions/DR-0077-watch-tool.md)）
+- **コマンドの出力の監視 (`watch`)** — 登録したコマンドをセッションの環境で実行し、出力が変化した時だけ、その出力を登録した会話（メインセッション、subagent、teammate）に追加する。アイドル中の会話は起床させる。時間の上限は無く、Status タブで登録の一覧の確認と停止ができる（[DR-0077](./docs/decisions/DR-0077-watch-tool.md)）
 
 ## 要件とインストール
 
@@ -91,7 +91,7 @@ daemon は既定で `http://127.0.0.1:8642` に Web UI を配信する。
 
 - **入力と添付** — 入力欄への送信はセッション本体のプロンプト入力と同じ扱いになる（[DR-0035](./docs/decisions/DR-0035-user-input-via-composer-fill.md)）。Finder でコピーしたファイルは添付、ディレクトリは名前として貼り付く。フルパスを貼りたい場合は Finder の ⌘⌥C（パス名をコピー）を使う
 - **`btw` モード** — `btw` を有効にして送信すると、入力内容はセッションの会話を引き継いだ fork（セッションの ccmsg hooks module が起動する subagent）に渡り、回答は Web UI のみに、そのセッションの Timeline の質問位置の直後に表示される。質問も回答もセッション本体の会話には含まれない（[DR-0060](./docs/decisions/DR-0060-btw-mode.md)）
-- **macOS のログインの警告** — Status の「セッション情報」に、セッションのプロセスが属する macOS のログイン（`BOOTSESSIONUUID` と `ASID`）を常に表示する。ログアウト・ログインの後などで現在のログインと異なる場合のみ、Status に警告と再起動の案内を、そのセッションの Timeline の末尾にも再起動を促す行を表示する。daemon が現在のログインで動作している場合は、そのセッションのエージェントにも、ターンの間に 1 回だけ（現在のログインごと）、プロセスがログインを跨いで生存していてネットワークや Keychain の操作が失敗しやすいことと、`mcp__ccmsg-v1__session` で自身を再起動すれば正常化することを伝える。再起動の時機はエージェントに任せ、止まっているセッションは起こさない。subagent・teammate には伝えない（[DR-0074](./docs/decisions/DR-0074-macos-login-identity.md) §18）
+- **macOS のログインの警告** — Status の「セッション情報」に、セッションのプロセスが属する macOS のログイン（`BOOTSESSIONUUID` と `ASID`）を常に表示する。ログアウト・ログインの後などで現在のログインと異なる場合のみ、Status に警告と再起動の案内を、そのセッションの Timeline の末尾にも再起動を促す行を表示する。daemon が現在のログインで動作している場合は、そのセッションのエージェントのコンテキストにも、ターン中に現在のログインごとに 1 回だけ、プロセスがログインを跨いで生存しているためネットワークや Keychain へのアクセスが失敗しやすいことと、`mcp__ccmsg-v1__session` で自身を再起動すれば正常化することを伝えるメッセージを追加する。再起動のタイミングはエージェントに任せ、アイドル中のセッションは起床させない。subagent・teammate のコンテキストには追加しない（[DR-0074](./docs/decisions/DR-0074-macos-login-identity.md) §18）
 - **版の古いセッションの自動の再起動** — 起動コマンドを設定している場合、daemon は 60 分ごとにセッションを見回り、ccmsg の module か Claude Code の版が入っている最新より古く、最後の応答から 6 時間以上経ったセッションを、1 回に 1 つ、prompt なしの resume で再起動する（request は送らない）。background の task・Cron の予定・応答中の agent・`watch` の登録を持つセッションと、別のログインのセッションは外す。再起動したことは Status の「セッション操作」と daemon.log に残る（[DR-0079](./docs/decisions/DR-0079-auto-restart-stale-sessions.md)）
 - **アクセス制御** — bind は既定で loopback のみ。ブラウザからの接続は `Origin` 検証で制御し、loopback と同ポート前段の `tailscale serve` は自動許可する（tailnet 経由のスマホ等からは追加設定不要）。他のリバースプロキシは `CCMSG_HTTP_ALLOW_ORIGIN`（カンマ区切り）で追加する。多層防御として送信元 IP allowlist（`CCMSG_HTTP_ALLOW`、既定 loopback）も併用し、`CCMSG_HTTP_BIND`（カンマ区切り `host:port`、`off` で無効）で bind 先を変更できる
 - **URL 構造** — 画面状態は URL で表現する（例: `/s/<sid>/timeline/…`、`/s/<sid>/files`、`/s/<sid>/status`）。詳細は [webui-url-grammar](./docs/design/webui-url-grammar.md)・[DR-0004](./docs/decisions/DR-0004-webui-architecture.md)

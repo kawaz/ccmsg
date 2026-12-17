@@ -1,4 +1,4 @@
-# DR-0074: セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持し、「現在のログイン」との違いを警告し、daemon を現在のログインで起動し直し、別のログインに残ったセッションのエージェントに 1 回案内する
+# DR-0074: セッションと daemon が属する macOS のログイン (`bootsessionuuid` と `asid`) を保持し、「現在のログイン」との違いを警告し、daemon を現在のログインで再起動し、別のログインに残ったセッションのエージェントのコンテキストにメッセージを 1 回だけ追加する
 
 - Status: Accepted (2026-12-08) — §1〜§3・§5 と Q1〜Q7 は kawaz 裁定済み (2026-12-08)、§4 と §18 は kawaz 2026-12-15 の指示 — ✅ 実装済み (Web UI の §14・§15: `login-warning.ts` の `loginWarningOf`、`components/LoginWarning.tsx` の `StatusLoginWarning` / `TimelineLoginNotice`、store の `daemonLogins`、app.css の `.status-login-elsewhere` / `.status-login-warning` / `.tl-login-notice`。§18: `hooks/login-note.ts` の `LOGIN_NOTE`・`loginNoteDue`、`hooks/module-pipe.ts` の `pipeLogins`)
 - Date: 2026-12-08
@@ -41,7 +41,7 @@ asid=$(/usr/bin/id -A | grep ^asid= | grep -Eo "[0-9]+")
 
 増やしたくないもの:
 
-- エージェントのコンテキストに入る情報 (停止中のセッションを起動させる通知、tool `peers` の項目、同じ現在のログインに対する §18 の案内の繰り返し)
+- エージェントのコンテキストに入る情報 (アイドル中のセッションを起床させる通知、tool `peers` の項目、同じ現在のログインに対する §18 のメッセージの繰り返し)
 - セッションの自動の再起動
 - 利用者の自己申告や環境変数に依存した判定 (カーネルまたは launchd から読む値で判定する)
 - daemon を外部の supervisor に常駐登録すること ([DR-0002](./DR-0002-daemon-supervision.md) §2)
@@ -80,10 +80,10 @@ kawaz 2026-12-15 の要件 (別のログインに残ったセッションにつ�
 - 「現在のログイン」とセッションの値が異なる場合にのみ、警告と、プロセスの再起動で回復することを促すメッセージを追加で表示する
 - Timeline の最下部付近に、値が異なる場合にのみ、「現在のログイン」が変化したため再起動すべき旨のメッセージを表示する
 
-### 4. エージェントのコンテキストには、ターンが動く時に 1 回だけ案内を足す
+### 4. エージェントのコンテキストには、ターンの実行時に 1 回だけメッセージを追加する
 
-- 値の変化を、停止中のセッションを起動させる形でエージェントのコンテキストに通知しない
-- セッションのプロセスが現在のログインと別のログインにある状態で、セッション本体のターンが動く時に、再起動で正常化できることを 1 回だけコンテキストに足す。足すのは現在のログインに対して 1 回とし、足した印は hooks module のメモリに持つ (セッションの再起動で消える)。subagent・teammate のコンテキストには足さない (§18)
+- 値の変化をエージェントのコンテキストに通知して、アイドル中のセッションを起床させることはしない
+- セッションのプロセスが現在のログインとは別のログインにある状態で、メインセッションのターンが実行される時に、再起動で正常化できることを伝えるメッセージをコンテキストに 1 回だけ追加する。追加するのは現在のログインに対して 1 回とし、追加済みのフラグは hooks module のメモリに持つ (セッションの再起動で消える)。subagent・teammate のコンテキストには追加しない (§18)
 
 ### 5. daemon は自動で再起動し、各セッションは自動で再起動しない
 
@@ -105,7 +105,7 @@ kawaz 2026-12-15 の要件 (別のログインに残ったセッションにつ�
 
 ## Decision の細部 (起草者 2026-12-08)
 
-この節のうち、§7 の取得経路 (Q1)、§9 の「現在のログイン」の定義・読み取り手段・3 つの結果・契機と 60 秒の読み取り (Q2〜Q4)、§10 の経路 A と launchd でのログイン時の起動 (Q5・Q6)、§14・§15 の警告の対象と文の形 (Q7) は裁定で確定した。§18 の文・対象 (セッション本体のみ)・現在のログインに対する 1 回・印を module のメモリに持つことは kawaz 2026-12-15 の指示、daemon も別のログインにある間は足さないこと・文中の tool 名をエージェントが呼ぶ名前にすること・印を現在のログインごとに持つことは統括の決定 (kawaz に伝達済み) である。それ以外 (§6 の値の形、§8 の読み取り手段、§9 の実装の細部、§10 のジョブの登録・plist・環境変数の細部、§11、§12 の項目名、§13 の出力の形、§14・§15 の配置と表示の細部、§16、§18 の値の入手と判定の時点) は起草者の設計である。
+この節のうち、§7 の取得経路 (Q1)、§9 の「現在のログイン」の定義・読み取り手段・3 つの結果・契機と 60 秒の読み取り (Q2〜Q4)、§10 の経路 A と launchd でのログイン時の起動 (Q5・Q6)、§14・§15 の警告の対象と文の形 (Q7) は裁定で確定した。§18 のメッセージの文面・対象 (メインセッションのみ)・現在のログインに対する 1 回・フラグを module のメモリに持つことは kawaz 2026-12-15 の指示、daemon も別のログインにある間は追加しないこと・文面中の tool 名をエージェントが呼び出す名前にすること・フラグを現在のログインごとに持つことは統括の決定 (kawaz に伝達済み) である。それ以外 (§6 の値の形、§8 の読み取り手段、§9 の実装の細部、§10 のジョブの登録・plist・環境変数の細部、§11、§12 の項目名、§13 の出力の形、§14・§15 の配置と表示の細部、§16、§18 の値の取得と判定のタイミング) は起草者の設計である。
 
 ### 6. ログインの値の形と対象の OS
 
@@ -176,10 +176,10 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - `PeerInfo.login`: optional の `LoginIdentity` (§7)。`peers` の応答と `peers` の push に含め、`peersCompareKey` に含める (run の名乗りと終了でのみ変化する)
 - op `peer_list` の応答 (tool `peers`) には追加しない (§2)
 - hello の応答と ping の応答: `login` (daemon 自身の値、§8) と `current_login` (§9 の結果。既知なら `LoginIdentity`、ログインなしなら `null`、不明なら項目なし)
-- stream event `{ ev: "current_login", current_login }` (`CurrentLoginStreamEventSchema`、`login-identity.ts`): §9 の読み取り結果が変化した時に Web UI の購読者へ push する (`claude_version` の push と同じ形)。名乗りを受けた hooks module の pipe にも同じ形で書く (§18)
-- module_hello の応答: `session_login` (セッションのプロセスのログイン)・`login`・`current_login` (`RunLoginsSchema`、§18)。それぞれ、daemon が知らない場合は項目なし
+- stream event `{ ev: "current_login", current_login }` (`CurrentLoginStreamEventSchema`、`login-identity.ts`): §9 の読み取り結果が変化した時に Web UI の購読者へ push する (`claude_version` の push と同じ形)。`module_hello` を受けた hooks module の pipe にも同じフォーマットで書き込む (§18)
+- `module_hello` の応答: `session_login` (セッションのプロセスのログイン)・`login`・`current_login` (`RunLoginsSchema`、§18)。いずれも、daemon が値を取得できていない場合は項目なし
 - shutdown の `reason` に `login` を使う (`reason` は文字列のため、protocol の変更は無い)
-- hooks module が module_hello の応答と `current_login` の push を読むため (§18)、`PROTOCOL_VERSION` の minor を上げる (DR-0002 §4)。CLI と Web UI のみが読む項目は、plugin の更新で同時に入れ替わる
+- hooks module が `module_hello` の応答と `current_login` の push を読むため (§18)、`PROTOCOL_VERSION` の minor を上げる (DR-0002 §4)。CLI と Web UI だけが読む項目は、plugin の更新で同時に更新される
 
 ### 13. CLI
 
@@ -205,42 +205,42 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 
 ### 16. エージェントへの通知
 
-- daemon はログインの変化を、セッションの会話への投入 (`notice.append`、`prompt.send`、`agent.send` など daemon から module への依頼) で伝えない。会話に入るのは、module が §18 の条件で足す案内のみ
+- daemon はログインの変化を、セッションの会話への投入 (`notice.append`、`prompt.send`、`agent.send` など daemon から module への依頼) で伝えない。会話に入るのは、module が §18 の条件で追加するメッセージだけである
 - tool `peers` の応答 (op `peer_list`) には含めない (§12)
-- daemon の再起動に伴う中継プロセスの名乗り直しは、会話の turn を発生させない (DR-0071 の既存の動作)
-- §18 の案内は、セッション本体がターンの間にある時にのみ足し、turn を発生させない
+- daemon の再起動に伴う、中継プロセスの再接続後の `module_hello` は、会話の turn を発生させない (DR-0071 の既存の動作)
+- §18 のメッセージは、メインセッションのターン中にだけ追加し、turn を発生させない
 
 ### 17. 変更対象のファイル
 
-- protocol: `packages/protocol/src/login-identity.ts` (`LoginIdentitySchema`・`CurrentLoginSchema`・`RunLoginsSchema`・`CurrentLoginStreamEventSchema`)、`response-sessions.ts` (`PeerInfo.login`、hello の応答の `login`・`current_login`、module_hello の応答の §18 の項目)、`response-host.ts` (ping の `login`・`current_login`)、`stream-event.ts` (`current_login`)、`protocol-version.ts` (§18 で minor を上げる)、shutdown の `reason`
+- protocol: `packages/protocol/src/login-identity.ts` (`LoginIdentitySchema`・`CurrentLoginSchema`・`RunLoginsSchema`・`CurrentLoginStreamEventSchema`)、`response-sessions.ts` (`PeerInfo.login`、hello の応答の `login`・`current_login`、`module_hello` の応答の §18 の項目)、`response-host.ts` (ping の `login`・`current_login`)、`stream-event.ts` (`current_login`)、`protocol-version.ts` (§18 で minor を上げる)、shutdown の `reason`
 - daemon:
   - `packages/daemon/src/peer-pid.ts` (`LOCAL_PEERTOKEN` の読み取りを追加)
   - `login-identity.ts` (自分の `asid` と `bootsessionuuid` の読み取り、`launchctl print user/<uid>` の解釈、現在のログインの読み取りと 60 秒の読み取り)
-  - `server.ts` (接続時の `asid` の読み取り、`peerInfoOf` と `peersCompareKey`、hello と ping と module_hello の応答、`current_login` の push (Web UI と module の pipe)、§9 の契機と 60 秒の読み取り、shutdown の `reason`)
+  - `server.ts` (接続時の `asid` の読み取り、`peerInfoOf` と `peersCompareKey`、hello と ping と `module_hello` の応答、`current_login` の push (Web UI と module の pipe)、§9 の契機と 60 秒の読み取り、shutdown の `reason`)
   - `sidecar-runs.ts` (run の記録に `asid`)
   - `server.ts` の `startLaunch` と `session_restart` (起動の直前の読み取り、§9)
 - CLI: `packages/cli/src/client.ts` (`ensureDaemon` の経路 A)、`packages/cli/src/service.ts` (`ccmsg service`)、`packages/cli/src/index.ts` (`peers`・`status`・`service` の help)
 - protocol: `packages/protocol/src/paths.ts` (`PATH_ENV_KEYS`)
-- hooks module (§18): `hooks/login-note.ts` (文・条件・印・判定)、`hooks/module-pipe.ts` (module_hello の応答と push の値の保持、`pipeLogins`・`loginListeners`)、`hooks/bus.ts` (判定の時点)、`hooks/register.ts`
+- hooks module (§18): `hooks/login-note.ts` (文面・条件・フラグ・判定)、`hooks/module-pipe.ts` (`module_hello` の応答と push の値の保持、`pipeLogins`・`loginListeners`)、`hooks/bus.ts` (判定のタイミング)、`hooks/register.ts`
 - Web UI: `packages/webui/src/client/store.ts` (`daemonLogins`: daemon の `login` と `current_login`)、`ws.ts` (hello・ping の応答と `ev:"current_login"` の取り込み)、`login-warning.ts` (警告の条件と文)、`components/LoginWarning.tsx` (§14 の警告と §15 の行)、`components/StatusPanel.tsx` (§14)、`components/timeline/Timeline.tsx` (§15)、`app.css`
 - テスト: 各パッケージの対応するテスト (`packages/daemon/test/module-hello.test.ts`、`packages/daemon/test/current-login.test.ts`、`hooks/register.test.ts`、`packages/cli/test/cli.test.ts`、`packages/cli/test/version-mismatch.test.ts` など)
 - docs: [DR-0002](./DR-0002-daemon-supervision.md) §2・§4、[DR-0054](./DR-0054-timeline-day-bands.md) §1、[DR-0020](./DR-0020-session-status-tab.md) の表、README の Web UI の機能一覧と `ccmsg service`、CHANGELOG
 
-### 18. 別のログインに残ったセッションのエージェントへの案内
+### 18. 別のログインに残ったセッションのエージェントへのメッセージ
 
-- 文 (kawaz 2026-12-15 の文。tool 名はエージェントが呼ぶ名前 `mcp__ccmsg-v1__session`。`hooks/login-note.ts` の `LOGIN_NOTE`): 「現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。」
-- 足す条件: セッションのプロセスのログイン・daemon 自身のログイン・現在のログインがすべて既知で、セッションのログインが現在のログインと異なり、daemon のログインが現在のログインと等しい。daemon も別のログインにある間は足さない (その間に再起動すると daemon のログインで起動し、module のメモリの印は再起動で消えるため、足す・再起動・足すを繰り返す)。daemon が現在のログインに入れ替わった後 (§10) に足す
-- 1 回: 足した時点の現在のログインを、足した印として module のメモリ (module の 1 回の読み込みの間) に持つ。印は足したログインをすべて持ち、そのいずれかが現在のログインである間は足さない (現在のログインが A → B → A と戻っても、A にはもう足さない)。まだ足していないログインが現在のログインになり、条件が成り立てば足す。セッションのプロセスを再起動すると module が読み込み直されるため、印は消える。案内が会話に入らなかった場合 (`$.session.append` の失敗、上の plugin の拒否、案内を運ぶプロンプトの drop と submit の失敗) は印を戻し、次の判定で足す。印は判定のたびに付けてから足すため、同時の判定で 2 回足さない
-- 対象: セッション本体の会話のみ。subagent・teammate の会話には足さない。composer の無いセッション (`-p`) には足さない
-- 値の入手: daemon は module_hello の応答に、セッションのプロセスのログイン (`session_login`: 名乗りの接続の相手の `asid` (§7) と daemon の `bootsessionuuid`)、daemon 自身のログイン (`login`)、最後に読み取った現在のログイン (`current_login`) を含める。現在のログインの読み取りが変化した時は、名乗りを受けた module の pipe にも `{ ev: "current_login" }` を書く。module は、名乗りを受けた pipe の値 (応答の値に、その後の push の現在のログインを重ねたもの) のみを使い、pipe が終わると手放す。判定は module が持つ値の比較のみで行い、判定のたびに daemon に問い合わせない。daemon の入れ替えで pipe が名乗り直すまでの間の判定は、値が無いため足さず、印も付けない
-- daemon の名乗りの応答は現在のログインの読み取りを待たない (§9)。daemon の起動の直後に名乗った module は `current_login` の無い応答を受け取り、読み取りの完了で push された値で判定する
-- 判定の時点:
-  - `prompt.submit` (人の入力、背景の task の通知、別のセッションからの文、module の起床。findings 2026-11-26-idle-notification-events の 2 節)。案内は会話の行としてではなく、プロンプトの横 (`context`) に載せて下へ渡す。プロンプトと一緒に入るため、そのターンの最初の request が含む (同 findings の 3 節の `PC`。`context` は transcript に `hook_additional_context` の行として残る)。下の hook がプロンプトを drop した場合は案内も入らず、ターンも始まらないので、印を戻す。行として `next` の前に足すと、drop されても行は止まっている本体の会話に残り (engine に足した行を取り消す呼び出しは無い)、`next` の後に足すとターンが始まった後になり最初の request に間に合わないことがあるため。slash command の送信 (`command` のあるもの) では判定しない。built-in の command はターンを始めないことがあり、`/clear` では終える会話に案内が残って印だけが付くため。ターンを始める command は、そのターンの `turn.start` で判定する
-  - teammate の配達の行 (`door: "note"`) が会話に入った後。teammate の配達は `prompt.submit` を経ずに本体のターンを始めるため、待機通知の文 (DR-0039 §10) と同じ箇所で足す。配達の行が拒否された場合 (`{ deny }`) は会話に入らずターンも始まらないため、足さない
-  - 本体の `turn.start` の前。上の 2 つを経ずに始まったターンのため。本体の `turn.start` で足した行は、そのターンの最初の request に含まれないことがあり (findings 2026-11-26-idle-notification-events の 3 節)、その場合は次の request が含む
-  - 本体のターンの間に daemon が値を言い直した時 (名乗り直しの応答と `current_login` の push)。長いターンの途中で daemon が入れ替わった場合に、ターンの終わりを待たずに足す。本体のターンの間に足した行は、そのターンの次の request が含む (同 findings の 3 節の `RA`)
-- 本体がターンの間に無い時に値が変わった場合は足さず、次のターンの開始で判定する。ターンの間に無い本体に足した行はターンを起こさず次のターンを待つが、その間に利用者がセッションを再起動した場合に、再起動の後の request が古い案内を含むかは未確認のため
-- 遠隔接続の端末で起動したセッションも同じ条件で足す (kawaz 2026-12-15)。daemon は `asid` のみを比べ、遠隔接続かを区別しない。案内を受けたセッションが自身を再起動すると daemon が開き直すため、daemon と同じログインになる
+- メッセージ (kawaz 2026-12-15 の文面。tool 名はエージェントが呼び出す名前 `mcp__ccmsg-v1__session`。`hooks/login-note.ts` の `LOGIN_NOTE`): 「現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。」
+- 追加する条件: セッションのプロセスのログイン・daemon 自身のログイン・現在のログインがすべて既知で、セッションのログインが現在のログインと異なり、daemon のログインが現在のログインと等しい。daemon も別のログインにある間は追加しない (その間にセッションを再起動すると daemon のログインで起動し、module のメモリのフラグは再起動で消えるため、追加・再起動・追加を繰り返す)。daemon が現在のログインに切り替わった後 (§10) に追加する
+- 1 回: 追加した時点の現在のログインを、追加済みのフラグとして module のメモリに持つ (module がリロードされると消える)。フラグには追加したログインをすべて記録し、そのいずれかが現在のログインである間は追加しない (現在のログインが A → B → A と戻っても、A にはもう追加しない)。まだ追加していないログインが現在のログインになり、条件が成り立てば追加する。セッションのプロセスを再起動すると module がリロードされるため、フラグは消える。メッセージが会話に入らなかった場合 (`$.session.append` の失敗、上位の plugin による拒否、メッセージを付けたプロンプトの drop と submit の失敗) はフラグを取り消し、次の判定で追加する。フラグは判定のたびに追加より先に立てるため、同時に実行された判定で 2 回追加することはない
+- 対象: メインセッションの会話のみ。subagent・teammate の会話には追加しない。composer の無いセッション (`-p`) には追加しない
+- 値の取得: daemon は `module_hello` の応答に、セッションのプロセスのログイン (`session_login`: `module_hello` を送った接続の相手 (中継プロセス) の `asid` (§7) と daemon の `bootsessionuuid`)、daemon 自身のログイン (`login`)、最後に読み取った現在のログイン (`current_login`) を含める。現在のログインの読み取り結果が変化した時は、`module_hello` を受けた module の pipe にも `{ ev: "current_login" }` を書き込む。module は、`module_hello` が成功した pipe の値 (応答の値を、その後の push の現在のログインで上書きしたもの) だけを使い、pipe が閉じたら破棄する。判定は module が持つ値の比較だけで行い、判定のたびに daemon に問い合わせない。daemon の切り替えで pipe が再接続して `module_hello` を送るまでの間の判定では、値が無いため追加せず、フラグも立てない
+- daemon は、現在のログインの読み取りを待たずに `module_hello` に応答する (§9)。daemon の起動直後に `module_hello` を送った module は `current_login` の無い応答を受け取り、読み取りの完了後に push された値で判定する
+- 判定のタイミング:
+  - `prompt.submit` (利用者の入力、background task の通知、別セッションからのメッセージ、module が送る起床メッセージ。findings 2026-11-26-idle-notification-events の 2 節)。メッセージは会話の行としては追加せず、プロンプトの `context` に入れて下位の hook に渡す。プロンプトと一緒に会話に入るため、そのターンの最初の request に含まれる (同 findings の 3 節の `PC`。`context` は transcript に `hook_additional_context` の行として残る)。下位の hook がプロンプトを drop した場合はメッセージも入らず、ターンも始まらないので、フラグを取り消す。行として `next` の前に追加すると、drop されても行はアイドル中のメインの会話に残り (engine には追加した行を削除する API が無い)、`next` の後に追加するとターンの開始後になり、最初の request に間に合わないことがあるため。slash command の送信 (`command` のあるもの) では判定しない。built-in の command はターンを始めないことがあり、`/clear` では終了する会話にメッセージが残ってフラグだけが立つため。ターンを始める command は、そのターンの `turn.start` で判定する
+  - teammate からの配送の行 (`door: "note"`) が会話に入った後。teammate の配送は `prompt.submit` を経ずにメインセッションのターンを始めるため、idle notification のメッセージ (DR-0039 §10) と同じ箇所で追加する。配送の行が拒否された場合 (`{ deny }`) は会話に入らずターンも始まらないため、追加しない
+  - メインセッションの `turn.start` の前。上の 2 つを経ずに始まったターンのため。`turn.start` で追加した行は、そのターンの最初の request に含まれないことがあり (findings 2026-11-26-idle-notification-events の 3 節)、その場合は次の request に含まれる
+  - メインセッションのターン中に daemon が値を再送した時 (再接続後の `module_hello` の応答と `current_login` の push)。長いターンの途中で daemon が切り替わった場合に、ターンの終了を待たずに追加する。ターン中に追加した行は、そのターンの次の request に含まれる (同 findings の 3 節の `RA`)
+- メインセッションがターン中でない時に値が変わった場合は追加せず、次のターンの開始時に判定する。ターン中でないメインの会話に追加した行はターンを開始させずに次のターンを待つが、その間に利用者がセッションを再起動した場合に、再起動後の request に古いメッセージが含まれるかは未確認のため
+- リモート接続の端末で起動したセッションにも同じ条件で追加する (kawaz 2026-12-15)。daemon は `asid` だけを比較し、リモート接続かどうかは区別しない。メッセージを受けたセッションが自身を再起動すると、daemon が起動コマンドでセッションを起動するため、daemon と同じログインになる
 
 ## 影響を受ける既存の記述
 
@@ -249,7 +249,7 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - [DR-0054](./DR-0054-timeline-day-bands.md) §1 の末尾の並び: `Waiting...` の後にログインのメッセージ (§15) が加わる
 - [DR-0020](./DR-0020-session-status-tab.md) の identity の表: `BOOTSESSIONUUID` と `ASID` の行が加わる (§14)
 - [DR-0059](./DR-0059-timeline-waiting-notice.md) §2「その下に来るのはフロー外の「↑最新のプロンプトへ移動↑」のみ」: ログインのメッセージが `Waiting...` の下に加わる
-- [DR-0071](./DR-0071-module-pipe-connection.md) §6: daemon が module の pipe に書くものに `{ ev: "current_login" }` が加わり、module_hello の応答に §18 のログインの項目が加わる
+- [DR-0071](./DR-0071-module-pipe-connection.md) §6: daemon が module の pipe に書き込むものに `{ ev: "current_login" }` が加わり、`module_hello` の応答に §18 のログインの項目が加わる
 
 ## Alternatives Considered
 
@@ -272,15 +272,15 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 | ログイン時のジョブが `ccmsg daemon restart` を実行する | 登録の時点の実行 (`RunAtLoad`) のたびに、同じログインで動作中の daemon を再起動する。`ensureDaemon` (版の入れ替えと経路 A) であれば、ログイン時は旧ログインの daemon を入れ替え、同じログイン・同じ版以上の daemon は残す |
 | ログイン時のジョブの環境変数を登録時のシェルの環境で固定する | 登録の後にシェルの設定を変更しても反映されない。plist に固定するのは、ランチャーに到達するための値と daemon のファイルの場所を決める値のみとし、それ以外はログインのたびにログインシェルから読む |
 | 「現在のログイン」が変化したら各セッションを自動で再起動する | 要件 5 (kawaz 2026-12-08) |
-| ログインの変化をそのたびにセッションの会話に通知する | 停止中のセッションを起動させる (要件 4、kawaz 2026-12-08)。同じ現在のログインに対して同じ文が何度も入る (kawaz 2026-12-15)。§18 は条件が成り立った後の最初のターンで 1 回足す |
-| Timeline に再起動のボタンを置く | 利用者が対応するまでの間、エージェントはネットワークや Keychain の失敗の原因が分からず、無駄な確認を続ける (kawaz 2026-12-15)。Timeline の末尾の文言の行 (§15) は表示する |
-| daemon も別のログインにある間に案内を足す | その間に再起動すると daemon のログインで起動するため回復せず、module のメモリの印は再起動で消えるので、足す・再起動・足すを繰り返す |
-| 判定のたびに daemon に問い合わせる (`ping` など) | 本体のターンの開始のたびに daemon との往復を待つ (応答しない daemon では上限まで待つ)。ターンの途中の変化は問い合わせの時点まで分からない。値が変わるのは名乗りの応答と push の時のみで、module が持つ値の比較で足りる |
-| ターンの途中の tool の呼び出しの前後でも判定する | 判定に使う値が変わるのは名乗りの応答と push の時のみで、その時点で判定するため、tool の呼び出しの時点で判定しても結果は変わらない |
-| 本体がターンの間に無い時にも、値の変化の時点で足す | 「ターンが動くとき」(kawaz 2026-12-15) より前に会話に入る。足した行がターンを待つ間に利用者が再起動した場合の扱いが未確認 |
-| `prompt.submit` で、プロンプトが入る前に案内を会話の行として足し、drop された時に取り消す | engine に足した行を取り消す呼び出しが無い (`$.session` に `append` はあるが、行を除く呼び出しは無い)。drop されると案内だけが止まっている本体の会話に残る |
-| 足した印を直近の 1 つの現在のログインだけで持つ | 現在のログインが A → B → A と戻ると A に 2 回足す。「現在のログインに対して1度だけ」(kawaz 2026-12-15) に反する |
-| 足した印をセッションの id ごとに持つ (`/clear` の後にもう 1 度足す) | 「現在のログインに対して1度だけ」(kawaz 2026-12-15)。`/clear` の後の扱いは Consequences |
+| ログインの変化をそのたびにセッションの会話に通知する | アイドル中のセッションを起床させる (要件 4、kawaz 2026-12-08)。同じ現在のログインに対して同じメッセージが何度も追加される (kawaz 2026-12-15)。§18 は条件が成り立った後の最初のターンで 1 回だけ追加する |
+| Timeline に再起動のボタンを置く | 利用者が対応するまでの間、エージェントはネットワークや Keychain の失敗の原因が分からず、無駄な確認を続ける (kawaz 2026-12-15)。Timeline の末尾のメッセージの行 (§15) は表示する |
+| daemon も別のログインにある間にメッセージを追加する | その間にセッションを再起動すると daemon のログインで起動するため回復せず、module のメモリのフラグは再起動で消えるので、追加・再起動・追加を繰り返す |
+| 判定のたびに daemon に問い合わせる (`ping` など) | メインセッションのターンの開始のたびに daemon との往復を待つ (応答しない daemon ではタイムアウトまで待つ)。ターンの途中の変化は問い合わせの時点まで分からない。値が変わるのは `module_hello` の応答と push の時だけで、module が持つ値の比較で足りる |
+| ターンの途中の tool の呼び出しの前後でも判定する | 判定に使う値が変わるのは `module_hello` の応答と push の時だけで、その時点で判定するため、tool の呼び出しの時点で判定しても結果は変わらない |
+| メインセッションがターン中でない時にも、値の変化の時点で追加する | 「ターンが動くとき」(kawaz 2026-12-15) より前に会話に入る。追加した行がターンを待つ間に利用者が再起動した場合の扱いが未確認 |
+| `prompt.submit` で、プロンプトが入る前にメッセージを会話の行として追加し、drop された時に削除する | engine には追加した行を削除する API が無い (`$.session` に `append` はあるが、行を削除する API は無い)。drop されるとメッセージだけがアイドル中のメインの会話に残る |
+| 追加済みのフラグを直近の 1 つの現在のログインだけで持つ | 現在のログインが A → B → A と戻ると A に 2 回追加する。「現在のログインに対して1度だけ」(kawaz 2026-12-15) に反する |
+| 追加済みのフラグをセッションの id ごとに持つ (`/clear` の後にもう 1 度追加する) | 「現在のログインに対して1度だけ」(kawaz 2026-12-15)。`/clear` の後の扱いは Consequences |
 | daemon の再起動時に中継プロセスを明示的に終了させる | daemon の停止で中継プロセスは終了し、module が起動し直すため不要。起動し直しても `asid` は変わらない (§11) |
 
 ## Consequences
@@ -296,10 +296,10 @@ daemon は自分自身を現在のログインの session へ移せない (findi
 - `PeerInfo` と ping の応答に項目が増える。tool `peers` の応答は変わらない
 - daemon は 60 秒ごとと、利用者の hello・別のログインの接続・セッションの起動の直前に `launchctl` を 1 回起動する
 - macOS 以外では、値を保持せず、警告と daemon の再起動を行わない
-- 別のログインに残ったセッションのエージェントは、daemon が現在のログインに入れ替わった後の最初のターン (ターンの途中で入れ替わった場合はそのターンの次の request) で、再起動で正常化できることを知る。再起動の時機はエージェントが決める
-- 案内の印は module の 1 回の読み込みの間のみ保持するため、`/clear` の後の会話には同じ現在のログインの間は足さず、compaction で要約から落ちても足し直さない。プロセスを再起動せずに module が読み込み直された場合 (plugin の更新など) は、同じ現在のログインでももう 1 度足す
-- 遠隔接続の端末で起動したセッションにも同じ文で案内が入る。そのセッションが自身を再起動すると、daemon が Session Launcher の起動コマンドで開き直すため ([DR-0028](./DR-0028-session-kill.md) の restart)、遠隔接続の端末からは離れ、daemon と同じログインで動く
-- `PROTOCOL_VERSION` の minor を上げるため、更新前に起動したセッションは Web UI で ccmsg の版が黄色になる (セッションの再起動で解消する)。更新前の module は `current_login` の push を読み捨てる (debug log に 1 行)
+- 別のログインに残ったセッションのエージェントは、daemon が現在のログインに切り替わった後の最初のターン (ターンの途中で切り替わった場合はそのターンの次の request) で、再起動で正常化できることをメッセージで受け取る。再起動のタイミングはエージェントが決める
+- 追加済みのフラグは module のメモリにだけ持ち、module がリロードされるまで保持するため、`/clear` の後の会話には同じ現在のログインの間は追加せず、compaction でメッセージが要約から消えても再追加しない。プロセスを再起動せずに module がリロードされた場合 (plugin の更新など) は、同じ現在のログインでももう 1 度追加する
+- リモート接続の端末で起動したセッションにも同じメッセージが追加される。そのセッションが自身を再起動すると、daemon が Session Launcher の起動コマンドでセッションを起動するため ([DR-0028](./DR-0028-session-kill.md) の restart)、リモート接続の端末からは切り離され、daemon と同じログインで動作する
+- `PROTOCOL_VERSION` の minor を上げるため、更新前に起動したセッションは Web UI で ccmsg の版が黄色になる (セッションの再起動で解消する)。更新前の module は `current_login` の push を無視する (debug log に 1 行出力する)
 - ログアウト・ログインをまたいだ挙動の多くは一次資料からの推定であり、所有者の実機確認 (findings) で `launchctl print` が旧ログインの daemon から動作しないと判明した場合は、Q3 の C (`auditon(A_GETSINFO_ADDR)` の走査) を併用する
 
 ## 関連
