@@ -7,6 +7,7 @@ claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Chang
 2026-12-17
 
 - tool `watch` を subagent・teammate からも使えるようにした。登録の持ち主は `owner: "session_proc"` (default) だけで、`"session_id"` と `"cwd"` は断る。通知と登録の終わりの行は登録した agent の会話に入り、止まっている agent は起き、終わった subagent は続きから再開する。agent が turn を終えても登録はプロセスが終わるまで続く。btw の横道からの登録は断る (DR-0077「subagent と teammate の登録」)
+- 登録した agent がセッションに居なくなった (起こそうとした時に Claude Code がその agent の transcript が無いと答えた) 時は、その登録を終え、その agent のために預けていた通知を捨てる
 - `status` の各項目と Status タブの watch の行に、登録した agent (`agent_id`、行では `agent <名前>`) を出す。本体からも agent の登録を `status` で見て `abort` で止められる
 - protocol は 2.53。daemon が 2.52 以前の時は agent の登録を受けず、daemon の更新を案内する。動いているセッションでは、module が新しくなる (再起動か `/reload-plugins`) まで agent からの呼び出しは断られる
 
