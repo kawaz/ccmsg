@@ -16,6 +16,8 @@
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
 //   - daemon の停止の理由には、同じ cwd の他のセッションへの移動 ("moved") がある
+//   - subagent / teammate の登録の owner は "session_proc" (省略を含む) だけで、"session_id" と
+//     "cwd" は断る。登録した agent (agent_id) は record と status に載り、main の登録には無い
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "../src/parse.ts";
 import {
@@ -27,7 +29,11 @@ import {
   type WatchSpec,
   WatchStopArgsSchema,
   watchPlanOf,
+  watchAgentSpecProblem,
+  WatchRecordSchema,
+  WatchRunRequestSchema,
   watchSpecProblem,
+  WatchStatusSchema,
   watchStatusOf,
 } from "../src/watch.ts";
 
@@ -177,6 +183,19 @@ describe("watchSpecProblem", () => {
   });
 });
 
+describe("watchAgentSpecProblem", () => {
+  const base: WatchSpec = { description: "d", cmd: "c", restart: "never" };
+  test("an agent's registration is the process's alone: \"session_proc\", written or left out", () => {
+    expect(watchAgentSpecProblem(base)).toBeUndefined();
+    expect(watchAgentSpecProblem({ ...base, owner: "session_proc" })).toBeUndefined();
+    for (const owner of ["session_id", "cwd"] as const) {
+      expect(watchAgentSpecProblem({ ...base, owner })).toBe(
+        `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える`,
+      );
+    }
+  });
+});
+
 describe("watchPlanOf", () => {
   test("the defaults", () => {
     expect(watchPlanOf({ description: "d", cmd: "c", restart: "on_error" }, T0)).toEqual({
@@ -317,6 +336,29 @@ describe("watchStatusOf", () => {
         last_run: { started_at: T0, ended_at: T0 + 1, code: 0, signal: null },
       }),
     ).toMatchObject({ phase: "waiting", last_run: { exit_code: 0 } });
+  });
+
+  test("an agent's registration carries its agent_id into the record, the status and watch_run", () => {
+    const agents = { ...record, agent_id: "a1" };
+    expect(parseWith(WatchRecordSchema, agents)).toMatchObject({
+      ok: true,
+      value: { agent_id: "a1" },
+    });
+    expect(parseWith(WatchRecordSchema, { ...record, agent_id: "" }).ok).toBe(false);
+    expect(watchStatusOf(agents)).toMatchObject({ agent_id: "a1" });
+    expect(parseWith(WatchStatusSchema, watchStatusOf(agents))).toMatchObject({
+      ok: true,
+      value: { agent_id: "a1" },
+    });
+    expect(watchStatusOf(record)).not.toHaveProperty("agent_id");
+    expect(
+      parseWith(WatchRunRequestSchema, {
+        op: "watch_run",
+        spec: record.spec,
+        cwd: "/w",
+        agent_id: "a1",
+      }),
+    ).toMatchObject({ ok: true, value: { agent_id: "a1" } });
   });
 });
 

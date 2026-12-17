@@ -376,13 +376,15 @@ export class WatchRegistry {
 
   /** Register `spec`, to run in `cwd` by `runner`, its files under `dir`:
    * the record the module starts from. An `owner: "cwd"` one belongs to
-   * `place`, the location `runner` named (§8). */
+   * `place`, the location `runner` named (§8). `agentId` is the subagent or
+   * teammate that registered it (§14), whose conversation its texts go to. */
   register(
     spec: WatchSpec,
     cwd: string,
     dir: string,
     runner: WatchRunner,
     place: string = cwd,
+    agentId?: string,
   ): WatchRecord {
     let id = this.#deps.newId();
     while (this.#entries.has(id) || this.#parked.has(id)) id = this.#deps.newId();
@@ -393,6 +395,7 @@ export class WatchRegistry {
       cwd,
       dir,
       session_id: runner.sid,
+      ...(agentId !== undefined ? { agent_id: agentId } : {}),
       runs: 0,
       failures: 0,
       fail_noticed: 0,

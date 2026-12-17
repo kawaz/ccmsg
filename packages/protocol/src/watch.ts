@@ -281,6 +281,17 @@ export function watchSpecProblem(spec: WatchSpec, now: number): string | undefin
   return undefined;
 }
 
+/** What is wrong with `spec` registered by a subagent or a teammate (§14,
+ * kawaz 2026-12-17), in the words the agent is answered with, or undefined
+ * when nothing is: its owner is the process alone (`"session_proc"`, the
+ * default). An owner that is kept past the process (`"session_id"`,
+ * `"cwd"`) is the main conversation's: the agent it would wake is gone with
+ * the process. */
+export function watchAgentSpecProblem(spec: WatchSpec): string | undefined {
+  if (spec.owner === undefined || spec.owner === "session_proc") return undefined;
+  return `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${spec.owner}")。"session_id" と "cwd" は main のセッションだけが使える`;
+}
+
 // --- the plan: a spec in milliseconds ------------------------------------------
 
 /** A spec's restart, in milliseconds. */
@@ -370,6 +381,8 @@ const AbsolutePathSchema = v.pipe(
   v.check((p) => p.startsWith("/"), "an absolute path"),
 );
 const SessionIdSchema = v.pipe(v.string(), v.nonEmpty("a session id is not empty"));
+/** The agent id of a subagent or a teammate, as the engine names its loop. */
+const AgentIdSchema = v.pipe(v.string(), v.nonEmpty("an agent id is not empty"));
 
 /** The last run started: when, and how it ended once it did (`timed_out`:
  * `run_timeout` stopped it; `error`: it did not start). */
@@ -393,7 +406,9 @@ export const WatchNoticeRecordSchema = v.object({
 
 /** A registration as the module runs it and the daemon keeps its copy (§10,
  * §17 W9): its id and content, the directory of its files (§19), where its
- * command runs, and how it went in the session that runs it. `hash` is the
+ * command runs, the subagent or teammate that registered it (`agent_id`,
+ * whose conversation its texts go to; none for the main conversation, §14),
+ * and how it went in the session that runs it. `hash` is the
  * SHA-256 of the text judged of the message selected last (what `changed`
  * compares the next one to, §4), `fail_noticed` how many failure notices
  * the current run of failures has had (§6: up to 2). */
@@ -404,6 +419,7 @@ export const WatchRecordSchema = v.object({
   cwd: AbsolutePathSchema,
   dir: AbsolutePathSchema,
   session_id: SessionIdSchema,
+  agent_id: v.optional(AgentIdSchema),
   runs: v.pipe(v.number(), v.integer(), v.minValue(0)),
   failures: v.pipe(v.number(), v.integer(), v.minValue(0)),
   last_run: v.optional(WatchRunRecordSchema),
@@ -479,6 +495,9 @@ export const WatchStatusSchema = v.object({
   cwd: v.string(),
   /** The session that runs it, or ran it last while it waits for one. */
   session_id: v.string(),
+  /** The subagent or teammate that registered it, whose conversation its
+   * texts go to. None: the main conversation's. */
+  agent_id: v.optional(v.string()),
   runs: v.number(),
   failures: v.number(),
   last_run: v.optional(
@@ -520,6 +539,7 @@ export function watchStatusOf(record: WatchRecord): JsonObject {
     registered_at: isoOf(record.registered_at),
     cwd: record.cwd,
     session_id: record.session_id,
+    ...(record.agent_id !== undefined ? { agent_id: record.agent_id } : {}),
     runs: record.runs,
     failures: record.failures,
     ...(run !== undefined
@@ -552,19 +572,24 @@ export function watchStatusOf(record: WatchRecord): JsonObject {
 
 // --- the daemon's ops (session role) ---------------------------------------------
 
-/** watch_run (§17): register `spec`, its command to run in `cwd`. The daemon
- * draws the id and answers it with the directory of the registration's files
- * (§19) and the registration's time. */
+/** watch_run (§17): register `spec`, its command to run in `cwd`, for the
+ * subagent or teammate `agent_id` (none: the main conversation, §14). The
+ * daemon draws the id and answers it with the directory of the
+ * registration's files (§19), the registration's time, and the `agent_id`
+ * it registered it for: a daemon that does not know the field drops it, and
+ * its answer without it tells the module so. */
 export const WatchRunRequestSchema = v.object({
   op: v.literal("watch_run"),
   spec: WatchSpecSchema,
   cwd: AbsolutePathSchema,
+  agent_id: v.optional(AgentIdSchema),
 });
 export const WatchRunResponseSchema = v.object({
   ok: v.literal(true),
   id: WatchIdSchema,
   dir: AbsolutePathSchema,
   registered_at: EpochMsSchema,
+  agent_id: v.optional(AgentIdSchema),
 });
 export type WatchRunResponse = Output<typeof WatchRunResponseSchema>;
 

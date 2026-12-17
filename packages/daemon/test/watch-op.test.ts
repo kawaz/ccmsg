@@ -13,6 +13,8 @@
 //   - 同じプロセスの別の run (module の読み込み直し) が名乗ると、その run に watch.start で
 //     登録の写しを渡す
 //   - module の pipe で名乗っていない接続からは使えない
+//   - subagent / teammate の watch_run (agent_id 付き) は、record と status に agent_id を持ち、答えにも
+//     agent_id を返す。その owner が "session_id" / "cwd" の登録は invalid_args で断る
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -288,6 +290,41 @@ describe("the watch's ops", () => {
     } finally {
       await old.close();
       await fresh.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  test("an agent's registration keeps its agent_id; its owner kept past the process is refused", async () => {
+    const { ctx, name } = await started();
+    const pipe = openPipe(ctx);
+    try {
+      await pipe.ask(name("run1"));
+      const run = await pipe.ask({ op: "watch_run", spec: SPEC, cwd: "/w", agent_id: "a1" });
+      expect(run).toMatchObject({ ok: true, agent_id: "a1" });
+      expect(await pipe.ask({ op: "watch_status", id: String(run.id) })).toMatchObject({
+        watches: [{ id: run.id, agent_id: "a1", session_id: SID }],
+      });
+      const main = await pipe.ask({ op: "watch_run", spec: SPEC, cwd: "/w" });
+      expect(main).toMatchObject({ ok: true });
+      expect(main).not.toHaveProperty("agent_id");
+      for (const owner of ["session_id", "cwd"]) {
+        expect(
+          await pipe.ask({
+            op: "watch_run",
+            spec: { ...SPEC, owner },
+            cwd: "/w",
+            agent_id: "a1",
+          }),
+        ).toMatchObject({
+          ok: false,
+          error: {
+            code: "invalid_args",
+            msg: `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える`,
+          },
+        });
+      }
+    } finally {
+      await pipe.close();
       await stopInProcessDaemon(ctx);
     }
   });

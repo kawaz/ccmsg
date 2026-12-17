@@ -170,7 +170,8 @@ export const WATCH_DESCRIPTION = [
   '- 停止して待っている間に通知が届くと、続けて起床用の `.` のみの文が届き、ターンが始まる。`.` には返信せず、追加された `{"tool":"ccmsg_watch",` で始まる通知を読む（入れ違いで作業中にも届くことがある。ユーザの中断で止まった後は届かず、次の入力の後に読める）',
   '- 登録が終わると（`until`、`"on_error"` の成功、Web UI での停止）、`type` が `"end"` で `reason` を持つ 1 行が追加される（ターンは始まらない）。自分の `abort` では返り値がその行になる。`"never"` は実行が終わると黙って消える。`id` の無い行は、同じ cwd の `"cwd"` の登録の移動の予告・取り消し・一覧（`type` が `"move_ahead"` / `"move_off"` / `"cwd_list"`、ターンは始まらない）。その `watches` の各項目は `status` の 1 件と同じ形で、移る時刻 `moves_at` が付くことがある',
   "- コマンドには環境変数 `CCMSG_WATCH_STATE` で登録の状態の JSON ファイル（`status` と同じ内容）のパスが渡る。前回の実行の時刻や終了コードを読める。標準入力には何も渡さない",
-  "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。本体のセッションのみ使える（subagent / teammate からは使えない）。daemon が居ないと登録・`status`・`abort` はできない",
+  "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。daemon が居ないと登録・`status`・`abort` はできない",
+  '- subagent / teammate からも使える。その登録の `owner` は `"session_proc"`（default）だけで、通知・終わりの行は登録した agent の会話に届く（止まっていれば起床用の `.` が親からの文として届き、終わった subagent は続きから再開する）。agent が turn を終えても登録は続くので、不要になったら `abort` する。`status` と `abort` の範囲はセッションの登録全部で、agent の登録の項目は `agent_id` を持つ',
   "- 通知は会話に残り後の request のたびに載るため、変化の多い出力を見張るとコンテキストを消費し続ける。不要になった登録は `abort` する",
 ].join("\n");
 

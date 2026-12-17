@@ -2,18 +2,23 @@
 // runs it and adds its output to the main conversation as it changes.
 //
 // - The tool (§14): answered at `tool.run`, after the call went through
-//   permission (WT-Q9, as agy's). Only the main conversation's calls are
-//   taken (WT-Q13). `run` asks the daemon to register (`watch_run`), which
-//   draws the id (W8), and the module starts judging it; `abort` and
-//   `status` are the daemon's to answer.
+//   permission (WT-Q9, as agy's). A subagent or a teammate may call it too
+//   (kawaz 2026-12-17): its registration's owner is the process alone
+//   (`"session_proc"`), and its texts go to its own conversation, which they
+//   wake as agy's responses do (a waiting teammate wakes, an ended subagent
+//   resumes). A btw's fork may not `run` (it ends once it answers). `run`
+//   asks the daemon to register (`watch_run`), which draws the id (W8), and
+//   the module starts judging it; `abort` and `status` are the daemon's to
+//   answer.
 // - The command runs in the watch child (`ccmsg sidecar watch`, §15), one
 //   child for the load, opened when the first registration starts and again
 //   after it ended. The child selects the messages to tell (`match`); its
 //   lines go to each registration's judge (watch-judge.ts), which gathers
 //   them into notices and sends them (`buffer`).
-// - Notices go into the main conversation the way agy's responses do
-//   (conversation-append.ts, §16): with a wake for the output and the failures,
-//   without one for the text that a registration ended.
+// - Notices go into the conversation that registered it (the main one, or
+//   the agent's) the way agy's responses do (conversation-append.ts, §16):
+//   with a wake for the output and the failures, without one for the text
+//   that a registration ended.
 // - The daemon is told each record as it changes, and every record again
 //   (with the ends it was not told) whenever it takes the run's name (§17
 //   状態の送り直し). The daemon's watch.start starts a registration this
@@ -36,13 +41,15 @@ import {
   type WatchRecord,
   WatchReportResponseSchema,
   WatchRunResponseSchema,
+  watchAgentSpecProblem,
   watchSpecProblem,
   WatchStatusResponseSchema,
   watchStatusOf,
 } from "@ccmsg/protocol/watch";
 import { type WatchChildRequest, WatchChildEventLineSchema } from "@ccmsg/protocol/watch-child";
-import { type AppendHost, appendToConversation } from "./conversation-append.ts";
+import { type AppendHost, appendToConversation, type WakeTo } from "./conversation-append.ts";
 import type { Engine } from "./engine.ts";
+import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { lineSplitter, type PipeOpOutcome, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 import { inputRefusalText, WATCH_DESCRIPTION } from "./tool-descriptions.ts";
@@ -71,9 +78,11 @@ export interface WatchToolState {
     opening?: Promise<WatchChild | undefined>;
     /** Registrations that ended while the daemon could not be told. */
     endedUntold: WatchEnded[];
-    /** The ids whose `abort` this module asked: the tool's result says they
-     * ended, so the daemon's watch.stop adds nothing for them (W16). */
-    ownAborts: Set<string>;
+    /** The ids whose `abort` this module asked, each with the agent that
+     * asked it (none: the main conversation): to the conversation that
+     * registered it, the tool's result says it ended, so the daemon's
+     * watch.stop adds nothing for it (W16). */
+    ownAborts: Map<string, string | undefined>;
     /** Whether the report at each name is hooked on the pipe. */
     listening: boolean;
   };
@@ -85,7 +94,7 @@ export function newWatchToolState(): WatchToolState {
       judges: new Map(),
       children: [],
       endedUntold: [],
-      ownAborts: new Set(),
+      ownAborts: new Map(),
       listening: false,
     },
   };
@@ -235,6 +244,13 @@ export function noticeFileName(id: string, now: number): string {
   return `${id}-${stamp}-${hex}.jsonl`;
 }
 
+/** The conversation `record`'s texts go to: the agent's that registered it,
+ * or the main one (§14, §16). */
+async function conversationOf($: Engine, state: WatchHost, record: WatchRecord): Promise<WakeTo> {
+  const sid = state.sid ?? (await $.session.id());
+  return record.agent_id !== undefined ? { sid, agentId: record.agent_id } : { sid };
+}
+
 /** A judge's host: the engine and the module's state. */
 function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): JudgeHost {
   return {
@@ -264,8 +280,8 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       void toChild($, state, { op: "sent", id, group });
     },
     notify: async (text) => {
-      const sid = state.sid ?? (await $.session.id());
-      const appended = await appendToConversation($, state, { sid }, text, { wake: true });
+      const to = await conversationOf($, state, recordOf());
+      const appended = await appendToConversation($, state, to, text, { wake: true });
       return appended.outcome === "appended";
     },
     writeNotice: async (content) => {
@@ -280,8 +296,8 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       }
     },
     note: async (text) => {
-      const sid = state.sid ?? (await $.session.id());
-      await appendToConversation($, state, { sid }, text, { wake: false });
+      const to = await conversationOf($, state, recordOf());
+      await appendToConversation($, state, to, text, { wake: false });
     },
     report: (record) => {
       void reportWatches($, state, [record], []);
@@ -371,9 +387,10 @@ export async function startWatch(
 }
 
 /** watch.stop (§17), and a stop the daemon's answer to a report tells:
- * stop the registration `id`. Its end is added to the conversation unless
- * this module's own `abort` stopped it, whose result says so (W16), or it
- * moved to another session of its cwd (§8), where it goes on. */
+ * stop the registration `id`. Its end is added to the conversation that
+ * registered it unless that conversation's own `abort` stopped it, whose
+ * result says so (W16), or it moved to another session of its cwd (§8),
+ * where it goes on. */
 export async function stopWatch(
   $: Engine,
   state: WatchHost,
@@ -381,11 +398,14 @@ export async function stopWatch(
 ): Promise<SidecarResult<"watch.stop">> {
   const judge = state.watch.judges.get(args.id);
   if (judge === undefined) return { outcome: "not_running" };
-  const told = state.watch.ownAborts.has(args.id) || args.reason === "moved";
+  const { record } = judge;
+  const aborts = state.watch.ownAborts;
+  const told =
+    args.reason === "moved" || (aborts.has(args.id) && aborts.get(args.id) === record.agent_id);
   judge.abort(args.reason);
   if (!told) {
-    const sid = state.sid ?? (await $.session.id());
-    await appendToConversation($, state, { sid }, watchEndText(args.id, args.reason), {
+    const to = await conversationOf($, state, record);
+    await appendToConversation($, state, to, watchEndText(args.id, args.reason), {
       wake: false,
     });
   }
@@ -406,7 +426,7 @@ export async function noteWatch(
 // --- the tool -------------------------------------------------------------------------
 
 /** The engine's field a subagent's or a teammate's call carries. */
-const CallerSchema = v.object({ agentId: v.optional(v.string()) });
+const CallerSchema = v.object({ agentId: v.optional(v.pipe(v.string(), v.nonEmpty())) });
 
 const WatchRunResponseTextSchema = jsonText(WatchRunResponseSchema);
 const WatchAbortResponseTextSchema = jsonText(WatchAbortResponseSchema);
@@ -443,13 +463,24 @@ function refusalOf(text: string): string | undefined {
   return refusal.ok ? refusal.value.error.msg : undefined;
 }
 
-/** The tool `watch`: read the call, ask the daemon, and say what came of it.
- * Never rejects. */
-export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<string> {
-  const caller = parseWith(CallerSchema, e);
-  if (caller.ok && caller.value.agentId !== undefined) {
-    return "watch は main のセッションだけが使える (subagent / teammate からは使えない)。何もしていない";
+/** Whether the agent `agentId` is a btw's fork, which ends once it answers
+ * (DR-0066 §11): no conversation is left for a registration's texts. An
+ * agent whose kind cannot be read is taken as no fork. */
+async function isFork($: Engine, state: ForkState, agentId: string): Promise<boolean> {
+  try {
+    return await isBtwFork($, state, agentId);
+  } catch (e) {
+    $.ui.log(`ccmsg watch: the agents not read: ${errorText(e)}`, { to: "debug" });
+    return false;
   }
+}
+
+/** The tool `watch`: read the call, ask the daemon, and say what came of it.
+ * A subagent's or a teammate's call (`agentId`) registers for its own
+ * conversation, with the process as the owner (§14). Never rejects. */
+export async function watchTool<E>($: Engine, state: WatchHost & ForkState, e: E): Promise<string> {
+  const caller = parseWith(CallerSchema, e);
+  const agentId = caller.ok ? caller.value.agentId : undefined;
   const fields = parseWith(WatchFieldsSchema, e);
   if (!fields.ok) return notTheInput(fields.failure.summary);
   const call = readWatchCall(fields.value);
@@ -458,11 +489,21 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
   switch (value.op) {
     case "run": {
       const now = await $.clock.now();
-      const problem = watchSpecProblem(value.spec, now);
+      const problem =
+        (agentId !== undefined ? watchAgentSpecProblem(value.spec) : undefined) ??
+        watchSpecProblem(value.spec, now);
       if (problem !== undefined) return `${problem}。何もしていない`;
+      if (agentId !== undefined && (await isFork($, state, agentId))) {
+        return "この btw の横道からは watch の run を使えない (通知の届け先が残らない)。何もしていない";
+      }
       const cwd = await $.session.root();
       const sid = state.sid ?? (await $.session.id());
-      const asked = await pipeOp($, state, { op: "watch_run", spec: value.spec, cwd });
+      const asked = await pipeOp($, state, {
+        op: "watch_run",
+        spec: value.spec,
+        cwd,
+        ...(agentId !== undefined ? { agent_id: agentId } : {}),
+      });
       if (asked.kind !== "answered") {
         $.ui.log(`ccmsg watch: run not answered: ${asked.kind}`, { to: "debug" });
         return asked.kind === "unanswered"
@@ -477,6 +518,12 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
           : `ccmsg が登録の結果を返さなかった。${RUN_UNCONFIRMED}`;
       }
       const { id, dir, registered_at } = answered.value;
+      if (answered.value.agent_id !== agentId) {
+        // A daemon from before the agent's registrations dropped `agent_id`
+        // and registered it as the main conversation's: it is taken back.
+        void pipeOp($, state, { op: "watch_abort", id });
+        return `ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった。${UPDATE_DAEMON}`;
+      }
       runRecord(
         $,
         state,
@@ -487,6 +534,7 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
           cwd,
           dir,
           session_id: sid,
+          ...(agentId !== undefined ? { agent_id: agentId } : {}),
           runs: 0,
           failures: 0,
           fail_noticed: 0,
@@ -497,7 +545,7 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
     }
     case "abort": {
       const { id } = value;
-      state.watch.ownAborts.add(id);
+      state.watch.ownAborts.set(id, agentId);
       try {
         const asked = await pipeOp($, state, { op: "watch_abort", id });
         if (asked.kind !== "answered") return notAnswered(asked);
@@ -506,7 +554,7 @@ export async function watchTool<E>($: Engine, state: WatchHost, e: E): Promise<s
           return why !== undefined ? `止めなかった: ${why}` : "ccmsg が停止の結果を返さなかった";
         }
         // Stopped here too, should the daemon's watch.stop not have come.
-        state.watch.judges.get(id)?.abort("abort");
+        await stopWatch($, state, { id, reason: "abort" });
         return watchEndText(id, "abort");
       } finally {
         state.watch.ownAborts.delete(id);

@@ -1822,6 +1822,11 @@ function watchSpecProblem(spec, now) {
   }
   return;
 }
+function watchAgentSpecProblem(spec) {
+  if (spec.owner === undefined || spec.owner === "session_proc")
+    return;
+  return `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${spec.owner}")。"session_id" と "cwd" は main のセッションだけが使える`;
+}
 function matchPlanOf(match, waitMs) {
   const scopes = match?.scopes ?? [];
   const patterns = match?.patterns ?? (scopes.length === 0 ? ["."] : []);
@@ -1862,6 +1867,7 @@ function watchPlanOf(spec, registeredAt) {
 var EpochMsSchema2 = pipe(number(), integer(), minValue(0));
 var AbsolutePathSchema3 = pipe(string(), check((p) => p.startsWith("/"), "an absolute path"));
 var SessionIdSchema = pipe(string(), nonEmpty("a session id is not empty"));
+var AgentIdSchema3 = pipe(string(), nonEmpty("an agent id is not empty"));
 var WatchRunRecordSchema = object({
   started_at: EpochMsSchema2,
   ended_at: optional(EpochMsSchema2),
@@ -1882,6 +1888,7 @@ var WatchRecordSchema = object({
   cwd: AbsolutePathSchema3,
   dir: AbsolutePathSchema3,
   session_id: SessionIdSchema,
+  agent_id: optional(AgentIdSchema3),
   runs: pipe(number(), integer(), minValue(0)),
   failures: pipe(number(), integer(), minValue(0)),
   last_run: optional(WatchRunRecordSchema),
@@ -1920,6 +1927,7 @@ var WatchStatusSchema = object({
   registered_at: string(),
   cwd: string(),
   session_id: string(),
+  agent_id: optional(string()),
   runs: number(),
   failures: number(),
   last_run: optional(object({
@@ -1950,6 +1958,7 @@ function watchStatusOf(record) {
     registered_at: isoOf(record.registered_at),
     cwd: record.cwd,
     session_id: record.session_id,
+    ...record.agent_id !== undefined ? { agent_id: record.agent_id } : {},
     runs: record.runs,
     failures: record.failures,
     ...run !== undefined ? {
@@ -1976,13 +1985,15 @@ function watchStatusOf(record) {
 var WatchRunRequestSchema = object({
   op: literal("watch_run"),
   spec: WatchSpecSchema,
-  cwd: AbsolutePathSchema3
+  cwd: AbsolutePathSchema3,
+  agent_id: optional(AgentIdSchema3)
 });
 var WatchRunResponseSchema = object({
   ok: literal(true),
   id: WatchIdSchema,
   dir: AbsolutePathSchema3,
-  registered_at: EpochMsSchema2
+  registered_at: EpochMsSchema2,
+  agent_id: optional(AgentIdSchema3)
 });
 var WatchAbortRequestSchema = object({
   op: literal("watch_abort"),
@@ -2260,10 +2271,10 @@ var SessionFactsSchema = object({
   request_override: optional(RequestOverrideStateSchema)
 });
 var SessionFactsArgsSchema = NoArgsSchema;
-var AgentIdSchema3 = pipe(string(), nonEmpty("an agent id is not empty"));
+var AgentIdSchema4 = pipe(string(), nonEmpty("an agent id is not empty"));
 var AgentTextSchema = pipe(string(), check((text) => text.trim() !== "", "text holds something other than whitespace"));
 var AgentAppendArgsSchema = object({
-  agentId: AgentIdSchema3,
+  agentId: AgentIdSchema4,
   text: AgentTextSchema
 });
 var AgentAppendReasonSchema = picklist(["not_running", "refused"]);
@@ -2272,14 +2283,14 @@ var AgentAppendResultSchema = variant("outcome", [
   object({ outcome: literal("not_delivered"), reason: AgentAppendReasonSchema })
 ]);
 var NoticeAppendArgsSchema = object({
-  agentId: optional(AgentIdSchema3),
+  agentId: optional(AgentIdSchema4),
   mark: pipe(string(), nonEmpty("a mark is not empty")),
   text: AgentTextSchema
 });
 var NoticeAppendResultSchema = AgentAppendResultSchema;
 var EMPTY_WAKE_TEXT = ".";
 var AgentSendArgsSchema = object({
-  agentId: AgentIdSchema3,
+  agentId: AgentIdSchema4,
   from: pipe(string(), nonEmpty("a sender is not empty")),
   text: AgentTextSchema
 });
@@ -2477,7 +2488,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 52 };
+var PROTOCOL_VERSION = { major: 2, minor: 53 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3439,7 +3450,8 @@ var WATCH_DESCRIPTION = [
   '- 停止して待っている間に通知が届くと、続けて起床用の `.` のみの文が届き、ターンが始まる。`.` には返信せず、追加された `{"tool":"ccmsg_watch",` で始まる通知を読む（入れ違いで作業中にも届くことがある。ユーザの中断で止まった後は届かず、次の入力の後に読める）',
   '- 登録が終わると（`until`、`"on_error"` の成功、Web UI での停止）、`type` が `"end"` で `reason` を持つ 1 行が追加される（ターンは始まらない）。自分の `abort` では返り値がその行になる。`"never"` は実行が終わると黙って消える。`id` の無い行は、同じ cwd の `"cwd"` の登録の移動の予告・取り消し・一覧（`type` が `"move_ahead"` / `"move_off"` / `"cwd_list"`、ターンは始まらない）。その `watches` の各項目は `status` の 1 件と同じ形で、移る時刻 `moves_at` が付くことがある',
   "- コマンドには環境変数 `CCMSG_WATCH_STATE` で登録の状態の JSON ファイル（`status` と同じ内容）のパスが渡る。前回の実行の時刻や終了コードを読める。標準入力には何も渡さない",
-  "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。本体のセッションのみ使える（subagent / teammate からは使えない）。daemon が居ないと登録・`status`・`abort` はできない",
+  "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。daemon が居ないと登録・`status`・`abort` はできない",
+  '- subagent / teammate からも使える。その登録の `owner` は `"session_proc"`（default）だけで、通知・終わりの行は登録した agent の会話に届く（止まっていれば起床用の `.` が親からの文として届き、終わった subagent は続きから再開する）。agent が turn を終えても登録は続くので、不要になったら `abort` する。`status` と `abort` の範囲はセッションの登録全部で、agent の登録の項目は `agent_id` を持つ',
   "- 通知は会話に残り後の request のたびに載るため、変化の多い出力を見張るとコンテキストを消費し続ける。不要になった登録は `abort` する"
 ].join(`
 `);
@@ -3939,7 +3951,7 @@ function newWatchToolState() {
       judges: new Map,
       children: [],
       endedUntold: [],
-      ownAborts: new Set,
+      ownAborts: new Map,
       listening: false
     }
   };
@@ -4058,6 +4070,10 @@ function noticeFileName(id, now) {
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
   return `${id}-${stamp}-${hex}.jsonl`;
 }
+async function conversationOf($, state, record) {
+  const sid = state.sid ?? await $.session.id();
+  return record.agent_id !== undefined ? { sid, agentId: record.agent_id } : { sid };
+}
 function judgeHost($, state, recordOf) {
   return {
     after: (ms, fn) => $.clock.after(ms, () => {
@@ -4085,8 +4101,8 @@ function judgeHost($, state, recordOf) {
       toChild($, state, { op: "sent", id, group });
     },
     notify: async (text) => {
-      const sid = state.sid ?? await $.session.id();
-      const appended = await appendToConversation($, state, { sid }, text, { wake: true });
+      const to = await conversationOf($, state, recordOf());
+      const appended = await appendToConversation($, state, to, text, { wake: true });
       return appended.outcome === "appended";
     },
     writeNotice: async (content) => {
@@ -4101,8 +4117,8 @@ function judgeHost($, state, recordOf) {
       }
     },
     note: async (text) => {
-      const sid = state.sid ?? await $.session.id();
-      await appendToConversation($, state, { sid }, text, { wake: false });
+      const to = await conversationOf($, state, recordOf());
+      await appendToConversation($, state, to, text, { wake: false });
     },
     report: (record) => {
       reportWatches($, state, [record], []);
@@ -4169,11 +4185,13 @@ async function stopWatch($, state, args) {
   const judge = state.watch.judges.get(args.id);
   if (judge === undefined)
     return { outcome: "not_running" };
-  const told = state.watch.ownAborts.has(args.id) || args.reason === "moved";
+  const { record } = judge;
+  const aborts = state.watch.ownAborts;
+  const told = args.reason === "moved" || aborts.has(args.id) && aborts.get(args.id) === record.agent_id;
   judge.abort(args.reason);
   if (!told) {
-    const sid = state.sid ?? await $.session.id();
-    await appendToConversation($, state, { sid }, watchEndText(args.id, args.reason), {
+    const to = await conversationOf($, state, record);
+    await appendToConversation($, state, to, watchEndText(args.id, args.reason), {
       wake: false
     });
   }
@@ -4182,7 +4200,7 @@ async function stopWatch($, state, args) {
 async function noteWatch($, state, sid, args) {
   return appendToConversation($, state, { sid }, args.text, { wake: false });
 }
-var CallerSchema = object({ agentId: optional(string()) });
+var CallerSchema = object({ agentId: optional(pipe(string(), nonEmpty())) });
 var WatchRunResponseTextSchema = jsonText(WatchRunResponseSchema);
 var WatchAbortResponseTextSchema = jsonText(WatchAbortResponseSchema);
 var WatchStatusResponseTextSchema = jsonText(WatchStatusResponseSchema);
@@ -4207,11 +4225,17 @@ function refusalOf(text) {
   const refusal = parseWith(RefusalTextSchema, text);
   return refusal.ok ? refusal.value.error.msg : undefined;
 }
+async function isFork($, state, agentId) {
+  try {
+    return await isBtwFork($, state, agentId);
+  } catch (e) {
+    $.ui.log(`ccmsg watch: the agents not read: ${errorText(e)}`, { to: "debug" });
+    return false;
+  }
+}
 async function watchTool($, state, e) {
   const caller = parseWith(CallerSchema, e);
-  if (caller.ok && caller.value.agentId !== undefined) {
-    return "watch は main のセッションだけが使える (subagent / teammate からは使えない)。何もしていない";
-  }
+  const agentId = caller.ok ? caller.value.agentId : undefined;
   const fields = parseWith(WatchFieldsSchema, e);
   if (!fields.ok)
     return notTheInput(fields.failure.summary);
@@ -4222,12 +4246,20 @@ async function watchTool($, state, e) {
   switch (value.op) {
     case "run": {
       const now = await $.clock.now();
-      const problem = watchSpecProblem(value.spec, now);
+      const problem = (agentId !== undefined ? watchAgentSpecProblem(value.spec) : undefined) ?? watchSpecProblem(value.spec, now);
       if (problem !== undefined)
         return `${problem}。何もしていない`;
+      if (agentId !== undefined && await isFork($, state, agentId)) {
+        return "この btw の横道からは watch の run を使えない (通知の届け先が残らない)。何もしていない";
+      }
       const cwd = await $.session.root();
       const sid = state.sid ?? await $.session.id();
-      const asked = await pipeOp($, state, { op: "watch_run", spec: value.spec, cwd });
+      const asked = await pipeOp($, state, {
+        op: "watch_run",
+        spec: value.spec,
+        cwd,
+        ...agentId !== undefined ? { agent_id: agentId } : {}
+      });
       if (asked.kind !== "answered") {
         $.ui.log(`ccmsg watch: run not answered: ${asked.kind}`, { to: "debug" });
         return asked.kind === "unanswered" ? `${notAnswered(asked)}。${RUN_UNCONFIRMED}` : notAnswered(asked);
@@ -4238,6 +4270,10 @@ async function watchTool($, state, e) {
         return why !== undefined ? `登録できなかった: ${why}` : `ccmsg が登録の結果を返さなかった。${RUN_UNCONFIRMED}`;
       }
       const { id, dir, registered_at } = answered.value;
+      if (answered.value.agent_id !== agentId) {
+        pipeOp($, state, { op: "watch_abort", id });
+        return `ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった。${UPDATE_DAEMON}`;
+      }
       runRecord($, state, {
         id,
         spec: value.spec,
@@ -4245,6 +4281,7 @@ async function watchTool($, state, e) {
         cwd,
         dir,
         session_id: sid,
+        ...agentId !== undefined ? { agent_id: agentId } : {},
         runs: 0,
         failures: 0,
         fail_noticed: 0
@@ -4253,7 +4290,7 @@ async function watchTool($, state, e) {
     }
     case "abort": {
       const { id } = value;
-      state.watch.ownAborts.add(id);
+      state.watch.ownAborts.set(id, agentId);
       try {
         const asked = await pipeOp($, state, { op: "watch_abort", id });
         if (asked.kind !== "answered")
@@ -4262,7 +4299,7 @@ async function watchTool($, state, e) {
           const why = refusalOf(asked.text);
           return why !== undefined ? `止めなかった: ${why}` : "ccmsg が停止の結果を返さなかった";
         }
-        state.watch.judges.get(id)?.abort("abort");
+        await stopWatch($, state, { id, reason: "abort" });
         return watchEndText(id, "abort");
       } finally {
         state.watch.ownAborts.delete(id);

@@ -896,6 +896,7 @@ export function StatusPanel({
         sid={sid}
         watches={snapshot?.watches ?? []}
         notices={snapshot?.watch_notices ?? []}
+        agentTree={snapshot?.agent_tree}
       />
       <SecretHandoff key={sid} sid={sid} shown={shown} />
       <SessionControls

@@ -7,7 +7,7 @@
 // while it is listed and by its id otherwise. Nothing is drawn
 // while there is neither.
 import { useState } from "preact/hooks";
-import type { SessionWatchNotice, WatchStatus } from "@ccmsg/protocol";
+import type { AgentTreeGroups, SessionWatchNotice, WatchStatus } from "@ccmsg/protocol";
 import { useApp } from "../context.ts";
 import {
   watchNoticeSummary,
@@ -24,11 +24,14 @@ import { ActionRow } from "./StatusSessionForms.tsx";
 function WatchRow({
   watch,
   sid,
+  tree,
   stopping,
   onStop,
 }: {
   watch: WatchStatus;
   sid: string;
+  /** The session's agents, to name the one that registered it. */
+  tree: AgentTreeGroups | undefined;
   /** A stop of some registration is out: every stop waits. */
   stopping: boolean;
   onStop: () => void;
@@ -37,7 +40,7 @@ function WatchRow({
   return (
     <ActionRow
       name={watch.description}
-      description={watchSummary(watch, sid)}
+      description={watchSummary(watch, sid, tree)}
       detail={
         <Fold
           class="status-fold status-watch-detail"
@@ -95,10 +98,13 @@ export function StatusWatches({
   sid,
   watches,
   notices,
+  agentTree,
 }: {
   sid: string;
   watches: readonly WatchStatus[];
   notices: readonly SessionWatchNotice[];
+  /** The session's agents, to name those that registered one. */
+  agentTree?: AgentTreeGroups;
 }) {
   const { ws } = useApp();
   const [stopping, setStopping] = useState(false);
@@ -126,6 +132,7 @@ export function StatusWatches({
               key={watch.id}
               watch={watch}
               sid={sid}
+              tree={agentTree}
               stopping={stopping}
               onStop={() => stop(watch)}
             />

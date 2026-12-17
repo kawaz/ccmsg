@@ -28,6 +28,8 @@
 //     には、セッションの待機の登録を渡さない。2.46 以上の run が名乗ると、そちらへ渡す
 //   - 同じプロセスの module が 2.46 より前の版に読み込み直されても、前の run の登録をその run に
 //     渡さず (watch.start を書かない)、2.46 以上の run が名乗ると watch.start で渡す
+//   - subagent / teammate の登録 (agent_id) は、同じプロセスで 2.53 より前の版に読み込み直された
+//     run に渡さず、2.53 以上の run が名乗ると agent_id ごと watch.start で渡す
 //   - extends.after が 1 以上で debounce.wait が 0 の登録は、2.49 より前の run には (他のプロセスでも
 //     同じプロセスの読み込み直しでも) 渡さず、2.49 以上の run が名乗ると渡す
 import { describe, expect, test } from "bun:test";
@@ -448,6 +450,39 @@ describe("modules of an earlier protocol in the same process", () => {
       expect((await a3.ask(files.name("a3"))).ok).toBe(true);
       const start = await answerNext(a3, "watch.start", "started");
       expect(start).toMatchObject({ record: { id, spec } });
+      expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a3");
+    } finally {
+      await a1.close();
+      await a2.close();
+      await a3.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+});
+
+describe("an agent's registration and modules before 2.53", () => {
+  test("a load again at 2.52 is not given it; a later load of 2.53 is, with its agent_id", async () => {
+    const ctx = await startInProcessDaemon();
+    const files = sessionFiles(ctx.base);
+    files.write(process.pid);
+    const a1 = openPipe(ctx.daemon.paths.stateDir);
+    const a2 = openPipe(ctx.daemon.paths.stateDir);
+    const a3 = openPipe(ctx.daemon.paths.stateDir);
+    try {
+      await a1.ask(files.name("a1"));
+      const spec: WatchSpec = { description: "p", cmd: "date", restart: { every: "5m" } };
+      const id = String(
+        (await a1.ask({ op: "watch_run", spec, cwd: "/w", agent_id: "agent-1" })).id,
+      );
+      expect((await a2.ask(files.name("a2", { major: 2, minor: 52 }))).ok).toBe(true);
+      endWatchesOfEndedProcesses(ctx.daemon, []);
+      expect(ctx.daemon.watches.get(id)).toBeUndefined();
+      expect(savedOf(ctx)).toMatchObject({
+        watches: [{ record: { id, agent_id: "agent-1" }, held_for: { pid: process.pid } }],
+      });
+      expect((await a3.ask(files.name("a3"))).ok).toBe(true);
+      const start = await answerNext(a3, "watch.start", "started");
+      expect(start).toMatchObject({ record: { id, agent_id: "agent-1" } });
       expect(ctx.daemon.watches.get(id)?.runner.runId).toBe("a3");
     } finally {
       await a1.close();

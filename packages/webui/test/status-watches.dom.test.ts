@@ -11,6 +11,8 @@
 //   - 通知は登録ごとの項目にし (名前は一覧に登録がある間はその description、無ければ id)、最後の通知の種類・時刻・件数と終わりの
 //     理由を示し、折りたたみの中に文を出す。切り詰めた文にはその旨を添える
 //   - 登録も通知も無ければ section ごと出さない
+//   - subagent / teammate の登録 (agent_id) の行は、セッションの agent の木にある名前 (無ければ id) を
+//     `agent <名前>` で 1 行に加え、停止の確認はその agent の会話に足されることを言う
 //   - Status タブは session_status の snapshot の watches と watch_notices をこの section に渡し、
 //     セッション情報の後に置く
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -117,19 +119,20 @@ afterEach(async () => {
 
 type Reply = ReplyOf<"watch_user_abort">;
 
+/** What of a snapshot the section is given. */
+type Shown = Pick<SessionStatusSnapshot, "watches" | "watch_notices" | "agent_tree">;
+
 interface Mounted {
   root: HTMLElement;
   /** Show what a pushed snapshot carries. */
-  show: (snapshot: Pick<SessionStatusSnapshot, "watches" | "watch_notices">) => Promise<void>;
+  show: (snapshot: Shown) => Promise<void>;
   /** Each stop sent, as `[sid, id]`. */
   stops: Array<[string, string]>;
   /** Settle the stop that is out with `reply`. */
   settle: (reply: Reply) => Promise<void>;
 }
 
-async function mount(
-  first: Pick<SessionStatusSnapshot, "watches" | "watch_notices">,
-): Promise<Mounted> {
+async function mount(first: Shown): Promise<Mounted> {
   const store = createStore(initialState());
   const stops: Array<[string, string]> = [];
   let pending: ((reply: Reply) => void) | null = null;
@@ -145,7 +148,7 @@ async function mount(
   const root = document.createElement("div");
   document.body.append(root);
   roots.push(root);
-  const show = async (snapshot: Pick<SessionStatusSnapshot, "watches" | "watch_notices">) => {
+  const show = async (snapshot: Shown) => {
     await act(() =>
       render(
         h(
@@ -155,6 +158,7 @@ async function mount(
             sid: SID,
             watches: snapshot.watches ?? [],
             notices: snapshot.watch_notices ?? [],
+            ...(snapshot.agent_tree !== undefined ? { agentTree: snapshot.agent_tree } : {}),
           }),
         ),
         root,
@@ -198,6 +202,34 @@ describe("the Status tab's watch section", () => {
     );
     const detail = own?.querySelector(".status-watch-detail pre")?.textContent ?? "";
     expect(JSON.parse(detail)).toEqual(watchOf());
+  });
+
+  test("an agent's registration names the agent by the session's tree, by its id while the tree does not", async () => {
+    const agents = watchOf({ id: "w3", agent_id: "a1" });
+    const unknown = watchOf({ id: "w4", agent_id: "zz9" });
+    const { root } = await mount({
+      watches: [agents, unknown],
+      agent_tree: {
+        agents: [
+          {
+            agent_id: "a1",
+            name: "worker-1",
+            kind: "subagent",
+            spawn_depth: 0,
+            state: "active",
+            children: [],
+          },
+        ],
+        workflows: [],
+      },
+    });
+    const [named, bare] = rows(root);
+    expect(named?.querySelector(".status-action-desc")?.textContent).toStartWith(
+      "every 20s · 起動待ち · owner session_proc · このセッション · agent worker-1 · 3 回 · ",
+    );
+    expect(bare?.querySelector(".status-action-desc")?.textContent).toContain(" · agent zz9 · ");
+    await act(() => stopButton(named).click());
+    expect(asked[0]).toContain("登録した agent の会話に");
   });
 
   test("a pushed snapshot replaces the rows; a registration gone leaves", async () => {

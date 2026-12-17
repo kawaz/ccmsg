@@ -2,11 +2,13 @@
 // (DR-0077 §12, §21): pure, so StatusWatches.tsx stays the markup and the
 // tests pin the words without a DOM.
 import type {
+  AgentTreeGroups,
   ErrorResponse,
   SessionWatchNotice,
   WatchStatus,
   WatchUserAbortResponse,
 } from "@ccmsg/protocol";
+import { agentNameById } from "./components/agent-tree-view.ts";
 import { formatClockTime } from "./utils.ts";
 
 /** The registration's kind: `restart`'s value, `every` with its interval. */
@@ -34,6 +36,13 @@ export function watchSessionLabel(watch: WatchStatus, sid: string): string {
     : `別のセッション ${watch.session_id.slice(0, 8)}`;
 }
 
+/** The subagent or teammate that registered it (`agent_id`), by its name in
+ * the session's agent tree (its id while the tree does not name it), or
+ * null for the main conversation's (DR-0077 §14). */
+export function watchAgentLabel(watch: WatchStatus, tree?: AgentTreeGroups): string | null {
+  return watch.agent_id === undefined ? null : `agent ${agentNameById(tree, watch.agent_id)}`;
+}
+
 /** How the last run started went, or null before the first: still running,
  * or how it ended (the time it ended, local). */
 export function watchLastRunLabel(watch: WatchStatus): string | null {
@@ -48,14 +57,17 @@ export function watchLastRunLabel(watch: WatchStatus): string | null {
 }
 
 /** The one line under the registration's name: kind, phase, owner, the
- * session that runs it, how many runs, and how the last went. */
-export function watchSummary(watch: WatchStatus, sid: string): string {
+ * session that runs it and the agent that registered it, how many runs, and
+ * how the last went. */
+export function watchSummary(watch: WatchStatus, sid: string, tree?: AgentTreeGroups): string {
   const last = watchLastRunLabel(watch);
+  const agent = watchAgentLabel(watch, tree);
   return [
     watchKindLabel(watch),
     WATCH_PHASE_LABEL[watch.phase],
     watchOwnerLabel(watch),
     watchSessionLabel(watch, sid),
+    ...(agent !== null ? [agent] : []),
     `${String(watch.runs)} 回`,
     ...(watch.failures > 0 ? [`${String(watch.failures)} 回続けて失敗`] : []),
     ...(last !== null ? [`前回 ${last}`] : []),
@@ -64,7 +76,9 @@ export function watchSummary(watch: WatchStatus, sid: string): string {
 
 /** What window.confirm asks before the stop. */
 export function watchStopConfirm(watch: WatchStatus): string {
-  return `登録「${watch.description}」を止めますか? 実行しているセッションの会話に、止めたこと (reason "user_abort") が足されます。`;
+  const to =
+    watch.agent_id === undefined ? "実行しているセッションの会話" : "登録した agent の会話";
+  return `登録「${watch.description}」を止めますか? ${to}に、止めたこと (reason "user_abort") が足されます。`;
 }
 
 /** What the stop came to, said under the list, or null when it went (the

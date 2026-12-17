@@ -60,6 +60,7 @@ import {
   type WatchStatus,
   WatchStatusSchema,
   watchPlanOf,
+  watchAgentSpecProblem,
   watchSpecProblem,
   watchStatusOf,
   otherMajorCcmsgVersion,
@@ -4085,6 +4086,11 @@ async function serveWatchOp(
   }
   switch (req.op) {
     case "watch_run": {
+      const agentProblem = req.agent_id !== undefined ? watchAgentSpecProblem(req.spec) : undefined;
+      if (agentProblem !== undefined) {
+        sendErr(conn, ErrorCode.invalid_args, agentProblem);
+        return;
+      }
       const place = moduleCwdOf(conn);
       if (req.spec.owner === "cwd" && place === "") {
         sendErr(
@@ -4106,9 +4112,19 @@ async function serveWatchOp(
         sendErr(conn, "internal", `the watch's directory is not made: ${errorText(e)}`);
         return;
       }
-      const record = daemon.watches.register(req.spec, req.cwd, dir, runner, place);
-      daemon.log.info(`watch ${record.id} registered by ${runner.sid}.${runner.runId}`);
-      send(conn, { ok: true, id: record.id, dir, registered_at: record.registered_at });
+      const record = daemon.watches.register(req.spec, req.cwd, dir, runner, place, req.agent_id);
+      const by =
+        req.agent_id !== undefined
+          ? `${runner.sid}.${runner.runId} (agent ${req.agent_id})`
+          : `${runner.sid}.${runner.runId}`;
+      daemon.log.info(`watch ${record.id} registered by ${by}`);
+      send(conn, {
+        ok: true,
+        id: record.id,
+        dir,
+        registered_at: record.registered_at,
+        ...(req.agent_id !== undefined ? { agent_id: req.agent_id } : {}),
+      });
       return;
     }
     case "watch_status": {
@@ -4362,18 +4378,32 @@ const WATCH_MODULE_PROTOCOL = { major: 2, minor: 46 } as const;
  * One of an earlier protocol would send the notice without them. */
 const WATCH_AFTER_IN_READ_PROTOCOL = { major: 2, minor: 49 } as const;
 
+/** The first protocol whose module takes a registration of a subagent or a
+ * teammate (`agent_id`, §14): one of an earlier protocol drops the field and
+ * would add the registration's texts to the main conversation. */
+const WATCH_AGENT_PROTOCOL = { major: 2, minor: 53 } as const;
+
+/** Whether `protocol` is `least` or later (of the same major). */
+function protocolAtLeast(
+  protocol: ProtocolVersion,
+  least: { readonly major: number; readonly minor: number },
+): boolean {
+  return protocol.major === least.major && protocol.minor >= least.minor;
+}
+
 /** Whether a module that named `protocol` may take `record`, a registration
- * it did not make itself (W25): it takes watches (takesWatches), and, when
+ * it did not make itself (W25): it takes watches (takesWatches); when
  * `record` has after with no debounce wait, it is of
- * WATCH_AFTER_IN_READ_PROTOCOL or later. */
+ * WATCH_AFTER_IN_READ_PROTOCOL or later; and when a subagent or a teammate
+ * registered `record`, it is of WATCH_AGENT_PROTOCOL or later. */
 function takesWatch(protocol: ProtocolVersion | undefined, record: WatchRecord): boolean {
   if (!takesWatches(protocol) || protocol === undefined) return false;
+  if (record.agent_id !== undefined && !protocolAtLeast(protocol, WATCH_AGENT_PROTOCOL)) {
+    return false;
+  }
   const { match } = watchPlanOf(record.spec, record.registered_at);
   if (match.after === 0 || !match.after_in_read) return true;
-  return (
-    protocol.major === WATCH_AFTER_IN_READ_PROTOCOL.major &&
-    protocol.minor >= WATCH_AFTER_IN_READ_PROTOCOL.minor
-  );
+  return protocolAtLeast(protocol, WATCH_AFTER_IN_READ_PROTOCOL);
 }
 
 /** Whether a module that named `protocol` may take a registration it did

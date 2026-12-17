@@ -1,9 +1,18 @@
-// The tool watch in the module (DR-0077 §14–§17, W16, WT-Q13) against a
+// The tool watch in the module (DR-0077 §14–§17, W16) against a
 // stand-in engine: the daemon at the other end of the module's pipe, and the
 // watch child (`ccmsg sidecar watch`) the module holds open.
 //
 // 保証内容:
-//   - subagent / teammate の呼び出しは、daemon に何も頼まず「main のセッションだけ」と返す
+//   - subagent / teammate の run は watch_run に agent_id を付けて daemon に頼み、その登録の通知は
+//     その agent の会話に足される (本体の会話にも daemon の conversation_wake にも行かない)。
+//     走っていない agent には文を預けて、$.session.send の `.` で起こす
+//   - subagent / teammate の owner が "session_id" / "cwd" の登録と、btw の横道の run は、daemon に
+//     頼まずに断る
+//   - daemon の答えが agent_id を返さない (agent の登録を知らない古い daemon) 時は、登録を取り消して
+//     (watch_abort) 断り、実行を始めない
+//   - agent の登録の終わりの文は、その agent の会話に足す。その agent 自身の abort では足さず、
+//     本体など他の会話の abort では登録した agent の会話に足す
+//   - daemon の watch.start の record が agent_id を持てば、その agent の会話に通知を足す
 //   - 登録の時点のエラー (every が 1 秒未満) は、daemon に頼まずに断る。owner が "session_id" と
 //     "cwd" の登録は daemon に頼む
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
@@ -38,6 +47,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject, WatchRecord } from "@ccmsg/protocol";
 import { jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { FORK_DESCRIPTION } from "@ccmsg/protocol/sidecar";
 import { watchEndText, watchMoveOffText } from "@ccmsg/protocol/watch";
 import {
   type WatchNoticeHead,
@@ -88,6 +98,11 @@ function engine(options: { socket?: boolean } = {}) {
   const asked: JsonObject[] = [];
   const childLines: JsonObject[] = [];
   const appended: string[] = [];
+  /** Each text appended, with the agent whose conversation took it (none:
+   * the main one). */
+  const appendedTo: { agentId?: string; text: string }[] = [];
+  /** The `$.session.send`s, to an agent. */
+  const sentToAgents: { agentId: string; text: string }[] = [];
   /** The files `$.fs.write` made, by path. */
   const written = new Map<string, string>();
   const logs: string[] = [];
@@ -101,9 +116,19 @@ function engine(options: { socket?: boolean } = {}) {
     refuseChildSends: number;
     stopped: { id: string; reason: string }[];
     refusal?: { code: string; msg: string };
+    /** The agents whose loop does not run: an append to it is refused. */
+    notRunning: Set<string>;
+    /** What `$.agent.list` answers. */
+    agents: { id: string; description: string; type: string; status: string; spawnedBy?: string }[];
+    /** Whether the daemon answers watch_run with the agent_id it was asked
+     * for (a daemon from before the field drops it). */
+    echoesAgent: boolean;
   } = {
     refuseChildSends: 0,
     stopped: [],
+    notRunning: new Set(),
+    agents: [],
+    echoesAgent: true,
   };
   let pendingAbort: { pipe: FakePipe; request: JsonObject } | undefined;
   const answer = (pipe: FakePipe, request: JsonObject, body: object): void => {
@@ -129,6 +154,9 @@ function engine(options: { socket?: boolean } = {}) {
           id: `w${String(++ids)}`,
           dir: DIR,
           registered_at: clock.now,
+          ...(control.echoesAgent && typeof request.agent_id === "string"
+            ? { agent_id: request.agent_id }
+            : {}),
         });
         return;
       case "watch_abort":
@@ -180,15 +208,23 @@ function engine(options: { socket?: boolean } = {}) {
       model: unused,
       usage: unused,
       version: unused,
-      append: async ({ message }) => {
-        appended.push(message.content.map((block) => block.text).join(""));
+      append: async ({ message, agentId }) => {
+        if (agentId !== undefined && control.notRunning.has(agentId)) {
+          throw new Error(`HooksError: refused: no running loop is ${agentId}`);
+        }
+        const text = message.content.map((block) => block.text).join("");
+        appended.push(text);
+        appendedTo.push({ ...(agentId !== undefined ? { agentId } : {}), text });
         return {};
       },
-      send: unused,
+      send: async ({ to, text }) => {
+        sentToAgents.push({ agentId: to.agentId, text });
+        return { isDelivered: true };
+      },
     },
     turn: { abort: unused },
     command: { run: unused },
-    agent: { list: unused, spawn: unused, call: unused },
+    agent: { list: async () => control.agents, spawn: unused, call: unused },
     store: { get: unused, set: unused, delete: unused, keys: unused },
     prompt: { read: unused, fill: unused },
     process: {
@@ -244,6 +280,8 @@ function engine(options: { socket?: boolean } = {}) {
     asked,
     childLines,
     appended,
+    appendedTo,
+    sentToAgents,
     written,
     logs,
     pipes,
@@ -267,11 +305,31 @@ const RUN = {
 };
 
 describe("who may call it", () => {
-  test("a subagent's or a teammate's call is refused, and the daemon is asked nothing", async () => {
+  test("a subagent's or a teammate's owner other than the process is refused, and the daemon is asked nothing", async () => {
     const e = engine();
     await named(e);
-    expect(await watchTool(e.$, e.state, { ...RUN, agentId: "a1" })).toBe(
-      "watch は main のセッションだけが使える (subagent / teammate からは使えない)。何もしていない",
+    for (const owner of ["session_id", "cwd"]) {
+      expect(await watchTool(e.$, e.state, { ...RUN, owner, agentId: "a1" })).toBe(
+        `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える。何もしていない`,
+      );
+    }
+    expect(e.asked).toEqual([]);
+  });
+
+  test("a btw's fork may not run one, and the daemon is asked nothing", async () => {
+    const e = engine();
+    await named(e);
+    e.control.agents = [
+      {
+        id: "f1",
+        description: FORK_DESCRIPTION,
+        type: "fork",
+        status: "running",
+        spawnedBy: "ccmsg-v1",
+      },
+    ];
+    expect(await watchTool(e.$, e.state, { ...RUN, agentId: "f1" })).toBe(
+      "この btw の横道からは watch の run を使えない (通知の届け先が残らない)。何もしていない",
     );
     expect(e.asked).toEqual([]);
   });
@@ -371,6 +429,128 @@ describe("run", () => {
       running: [{ id: "w1", runs: 1, last_notice: { delivered: true, session_id: SID } }],
       ended: [],
     });
+  });
+});
+
+/** The watch child writes that a run of `id` started, put out `text`, and
+ * ended with 0. */
+function childSays(e: ReturnType<typeof engine>, id: string, text: string): void {
+  const at = Date.parse("2026-12-11T00:00:00Z");
+  const write = (line: object): void => e.child().write(`${JSON.stringify(line)}\n`);
+  write({ ev: "started", id, at, pid: 77, state_path: `${DIR}/${id}.state.json` });
+  write({ ev: "message", id, at, bytes: 6, hash: "a".repeat(64), body: { text }, group: 1 });
+  write({ ev: "exit", id, at: at + 5, code: 0, signal: null, killed_by: null, stderr_head: "" });
+}
+
+describe("a subagent's or a teammate's registration", () => {
+  test("is registered for the agent, and its notice goes into the agent's conversation alone", async () => {
+    const e = engine();
+    await named(e);
+    expect(await watchTool(e.$, e.state, { ...RUN, agentId: "a1" })).toBe('{"id":"w1"}');
+    await settle();
+    expect(e.asked[0]).toMatchObject({ op: "watch_run", cwd: "/work", agent_id: "a1" });
+    expect(e.childLines[0]).toMatchObject({ op: "start", id: "w1", state: { agent_id: "a1" } });
+    childSays(e, "w1", "green\n");
+    await settle();
+    expect(e.appendedTo).toHaveLength(1);
+    expect(e.appendedTo[0]?.agentId).toBe("a1");
+    expect(headOf(e.appendedTo[0]?.text)).toMatchObject({ type: "cmd_output", id: "w1" });
+    expect(e.asked.map((a) => a.op)).not.toContain("conversation_wake");
+    const reports = e.asked.filter((a) => a.op === "watch_report");
+    expect(reports.at(-1)).toMatchObject({ running: [{ id: "w1", agent_id: "a1" }] });
+  });
+
+  test("an agent whose loop does not run keeps the notice and is woken by a `.` of its own", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    e.control.notRunning.add("a1");
+    childSays(e, "w1", "green\n");
+    await settle();
+    expect(e.appendedTo).toEqual([]);
+    expect(e.sentToAgents).toEqual([{ agentId: "a1", text: "." }]);
+    expect(e.asked.map((a) => a.op)).not.toContain("conversation_wake");
+    expect(e.state.heldAppends.get("a1")).toHaveLength(1);
+  });
+
+  test("a daemon that answers without the agent_id is from before them: the registration is taken back, and not run", async () => {
+    const e = engine();
+    await named(e);
+    e.control.echoesAgent = false;
+    expect(await watchTool(e.$, e.state, { ...RUN, agentId: "a1" })).toBe(
+      "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった。daemon を更新する (`ccmsg daemon restart`)",
+    );
+    await settle();
+    expect(e.asked.map((a) => a.op)).toEqual(["watch_run", "watch_abort"]);
+    expect(e.childLines).toEqual([]);
+  });
+
+  test("its own abort adds nothing to its conversation", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    expect(await watchTool(e.$, e.state, { op: "abort", id: "w1", agentId: "a1" })).toBe(
+      watchEndText("w1", "abort"),
+    );
+    await settle();
+    expect(e.appendedTo).toEqual([]);
+  });
+
+  test("the main conversation's abort of it adds its end to the agent's conversation, without a wake", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    expect(await watchTool(e.$, e.state, { op: "abort", id: "w1" })).toBe(
+      watchEndText("w1", "abort"),
+    );
+    await settle();
+    expect(e.appendedTo).toEqual([{ agentId: "a1", text: watchEndText("w1", "abort") }]);
+    expect(e.sentToAgents).toEqual([]);
+  });
+
+  test("the daemon's watch.stop adds its end to the agent's conversation", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    await replyTo(e.$, e.state, SID, e.state.generation, {
+      v: 1,
+      op: "watch.stop",
+      id: "q1",
+      args: { id: "w1", reason: "user_abort" },
+    });
+    await settle();
+    expect(e.appendedTo).toEqual([{ agentId: "a1", text: watchEndText("w1", "user_abort") }]);
+  });
+
+  test("a watch.start of a record with an agent_id adds its notices to that agent's conversation", async () => {
+    const e = engine();
+    await named(e);
+    const record: WatchRecord = {
+      id: "w7",
+      spec: { description: "d", cmd: "date", restart: { every: "5m" } },
+      registered_at: Date.parse("2026-12-10T00:00:00Z"),
+      cwd: "/work",
+      dir: DIR,
+      session_id: SID,
+      agent_id: "a2",
+      runs: 1,
+      failures: 0,
+      fail_noticed: 0,
+    };
+    await replyTo(e.$, e.state, SID, e.state.generation, {
+      v: 1,
+      op: "watch.start",
+      id: "q7",
+      args: { record },
+    });
+    await settle();
+    childSays(e, "w7", "red\n");
+    await settle();
+    expect(e.appendedTo.map((a) => a.agentId)).toEqual(["a2"]);
   });
 });
 
