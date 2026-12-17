@@ -31,6 +31,8 @@ error: 1 temp file(s) were not removed by the test that made them (the run remov
 
 3 回の全体の実行のうち 1 回だけ出た。その間のコードの違いは CSS とテストの期待値 1 行だけで、`gone-sessions` には触れていない。
 
+2026-12-17 の `just ci` でも、同じ検査が 1 回落ちた (次の実行では出ない)。この時に残っていたのは `gone-` ではなく、`pi-cfg-*` と `/tmp/pi-*` (`packages/daemon/test/peer-harness.ts` などが作る一時ディレクトリ) だった。残るのは `gone-sessions` のテストに限らない。
+
 ## 確かめていないこと
 
 - どのテストのディレクトリが残ったか (ファイル名の `F43D1F64-…100010` を使うテストの特定)
