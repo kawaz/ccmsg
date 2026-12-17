@@ -2,7 +2,7 @@
 
 > 🇯🇵 [README-ja.md](./README-ja.md)
 
-Central daemon, web UI, and Claude Code plugin for managing multiple Claude Code sessions on a single host. Browse and interact with live or past sessions from a browser, send cross-session messages, trigger spoken notifications and permission requests, start, restart and stop sessions, reply to review comments, and delegate conversations to `agy`.
+Central daemon, web UI, and Claude Code plugin for managing multiple Claude Code sessions on a single host. Browse and interact with live or past sessions from a browser, send cross-session messages, trigger spoken notifications and permission requests, start, restart and stop sessions, reply to review comments, delegate conversations to `agy`, and watch commands' output for changes.
 
 ```mermaid
 flowchart LR
@@ -40,6 +40,7 @@ flowchart LR
 - **Cross-session messaging (`send` / `peers`)** — Sessions message each other directly; the daemon delivers immediately via each recipient's peer messaging socket.
 - **Voice notifications (`say`) & permission prompts (`permit`)** — Spoken alerts via macOS speech synthesis (or a custom command) paired with unread badges (🔔 / 🔐) in the web UI.
 - **Sessions (`session`) & `agy` delegation (`agy`)** — Start, continue, resume, restart, or stop Claude Code sessions (starting through a configurable launch command), and run asynchronous conversations with Antigravity CLI (`agy`).
+- **Watching a command's output (`watch`)** — A registered command runs in the session's environment, and its output is added to the conversation that registered it (the main one, a subagent or a teammate) only when it changes, waking that conversation if it has stopped. There is no time limit, and the Status tab lists the registrations with a stop for each ([DR-0077](./docs/decisions/DR-0077-watch-tool.md)).
 
 ## Requirements & Installation
 
@@ -107,7 +108,7 @@ When an agent calls `say` or `permit`, the daemon detects the call from pushed t
 See [docs/decisions/INDEX.md](./docs/decisions/INDEX.md) for all design decisions (starting with [DR-0001](./docs/decisions/DR-0001-central-daemon-architecture.md), [DR-0002](./docs/decisions/DR-0002-daemon-supervision.md), [DR-0003](./docs/decisions/DR-0003-wire-protocol.md), and [DR-0004](./docs/decisions/DR-0004-webui-architecture.md)).
 
 - **Single host** — Self-contained on one machine without federation. Mobile access works over Tailscale as LAN remote access.
-- **Plugin & daemon lifecycle** — The hooks module starts the daemon if needed on session start, `/clear`, and `/resume` (otherwise only the user-invoked `ccmsg` CLI starts it). In interactive sessions it registers 7 deferred tools (`send`, `say`, `peers`, `session`, `permit`, `comment_reply`, `agy`) and adds to the session's context only a short guidance before the first turn (pointing to the tools' descriptions and the plugin's skill, and saying the web UI draws figures and math), once per conversation and again after a compaction.
+- **Plugin & daemon lifecycle** — The hooks module starts the daemon if needed on session start, `/clear`, and `/resume` (otherwise only the user-invoked `ccmsg` CLI starts it). In interactive sessions it registers 8 deferred tools (`send`, `say`, `peers`, `session`, `permit`, `comment_reply`, `agy`, `watch`) and adds to the session's context only a short guidance before the first turn (pointing to the tools' descriptions and the plugin's skill, and saying the web UI draws figures and math), once per conversation and again after a compaction.
 - **Stateless delivery & storage** — The daemon stores no message logs of its own; session transcripts are the source of truth. It neither reads nor writes `<data dir>/rooms/` ([DR-0076](./docs/decisions/DR-0076-remove-room-code.md)). Cross-session messages are written directly into the recipient's peer messaging socket and the daemon tells the sender whether it arrived, with no store-and-forward queue ([DR-0034](./docs/decisions/DR-0034-peer-socket-injection.md), [DR-0039](./docs/decisions/DR-0039-all-mods-and-typed-tools.md) §3).
 - **Transport & authentication** — Local clients connect over a UNIX Domain Socket (`daemon.sock`, `0600` + UID check). The hooks module maintains a single persistent bidirectional connection through a child process (`ccmsg sidecar pipe`), multiplexing requests and replies in both directions; the daemon verifies the claimed session against the peer process's parent PID and `sessions/<pid>.json` ([DR-0071](./docs/decisions/DR-0071-module-pipe-connection.md)). The web UI speaks the same wire protocol over WebSocket (`/ws`), pinned to the User role and protected by loopback binding, IP allowlist, and `Origin` checks.
 - **Clients** — The plugin's hooks module, the user CLI (`peers`, `agents`, `dump`, `status`, `daemon`, `stop`, and `notify` for injecting script notifications), and the web UI.
