@@ -41,6 +41,9 @@ import {
   type WatchRecord,
   WatchReportResponseSchema,
   WatchRunResponseSchema,
+  takesAgentWatches,
+  WATCH_AGENT_DAEMON_OUTDATED,
+  WATCH_AGENT_DAEMON_OUTDATED_END,
   watchAgentSpecProblem,
   watchSpecProblem,
   WatchStatusResponseSchema,
@@ -55,7 +58,7 @@ import {
 } from "./conversation-append.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
-import { lineSplitter, type PipeOpOutcome, pipeOp } from "./module-pipe.ts";
+import { lineSplitter, type PipeOpOutcome, pipeDaemonProtocol, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
 import { inputRefusalText, WATCH_DESCRIPTION } from "./tool-descriptions.ts";
 import { type JudgeHost, WatchJudge } from "./watch-judge.ts";
@@ -330,7 +333,10 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       state.watch.judges.delete(id);
       void toChild($, state, { op: "forget", id, dir: recordOf().dir });
       // Moved to another session of its cwd by the daemon: it goes on there.
-      if (reason !== "moved") void reportWatches($, state, [], [{ id, reason }]);
+      // Ended as the daemon is of an earlier protocol: it reads no such end.
+      if (reason !== "moved" && reason !== "daemon_outdated") {
+        void reportWatches($, state, [], [{ id, reason }]);
+      }
     },
     sessionId: () => state.sid ?? recordOf().session_id,
   };
@@ -399,16 +405,48 @@ async function reportWatches(
 }
 
 /** At every name the daemon takes (it started again, the pipe opened
- * again): every record this load runs, and the ends it was not told. */
+ * again): every record this load runs, and the ends it was not told. A
+ * daemon of an earlier protocol than the agents' registrations (§14) is
+ * given none of them: each ends here, its end said in the agent's
+ * conversation, and the ends of others it was not told are left out (its
+ * schema reads neither their records nor their reasons, and would refuse
+ * the main conversation's records sent with them). */
 function listenForNames($: Engine, state: WatchHost): void {
   if (state.watch.listening) return;
   state.watch.listening = true;
   state.modulePipe.namedListeners.push(() => {
+    const outdated = !takesAgentWatches(pipeDaemonProtocol(state));
+    if (outdated) endAgentWatches($, state);
     const running = [...state.watch.judges.values()].map((judge) => judge.report);
-    const ended = state.watch.endedUntold.splice(0);
+    const ended = state.watch.endedUntold
+      .splice(0)
+      .filter((end) => !outdated || end.reason !== "agent_gone");
     if (running.length === 0 && ended.length === 0) return;
     void reportWatches($, state, running, ended);
   });
+}
+
+/** The daemon that took the run's name is of an earlier protocol than the
+ * agents' registrations (§14): each ends, its end added to the agent's
+ * conversation without a wake, saying so and that it can be registered
+ * again once the daemon is new. */
+function endAgentWatches($: Engine, state: WatchHost): void {
+  // A judge ended is deleted from the map as it is iterated, which a Map
+  // allows.
+  for (const judge of state.watch.judges.values()) {
+    const { record } = judge;
+    if (record.agent_id === undefined) continue;
+    judge.abort("daemon_outdated");
+    void conversationOf($, state, record).then((to) =>
+      appendToConversation(
+        $,
+        state,
+        to,
+        watchEndText(record.id, "daemon_outdated", WATCH_AGENT_DAEMON_OUTDATED_END),
+        { wake: false, key: heldKey(record.id) },
+      ),
+    );
+  }
 }
 
 // --- the daemon's requests -----------------------------------------------------------
@@ -514,7 +552,7 @@ function refusalOf(text: string): string | undefined {
  * not known to be taken back, the id is said, for the agent to find it with
  * `status` and stop it with `abort`. */
 async function takeBack($: Engine, state: WatchHost, id: string): Promise<string> {
-  const head = "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+  const head = WATCH_AGENT_DAEMON_OUTDATED;
   const asked = await pipeOp($, state, { op: "watch_abort", id });
   if (asked.kind === "answered" && parseWith(WatchAbortResponseTextSchema, asked.text).ok) {
     return `${head}ので、登録しなかった。${UPDATE_DAEMON}`;

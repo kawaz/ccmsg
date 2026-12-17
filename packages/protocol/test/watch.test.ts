@@ -29,13 +29,17 @@ import {
   type WatchSpec,
   WatchStopArgsSchema,
   watchPlanOf,
+  takesAgentWatches,
+  WATCH_AGENT_DAEMON_OUTDATED_END,
   watchAgentSpecProblem,
+  watchEndText,
   WatchRecordSchema,
   WatchRunRequestSchema,
   watchSpecProblem,
   WatchStatusSchema,
   watchStatusOf,
 } from "../src/watch.ts";
+import { readWatchNotice } from "../src/watch-notice.ts";
 
 const T0 = Date.parse("2026-12-11T00:00:00Z");
 
@@ -193,6 +197,33 @@ describe("watchAgentSpecProblem", () => {
         `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える`,
       );
     }
+  });
+});
+
+describe("takesAgentWatches and the end of an agent's registration", () => {
+  test("2.53 and later of major 2 take them; an earlier one, another major and none do not", () => {
+    expect(takesAgentWatches({ major: 2, minor: 53 })).toBe(true);
+    expect(takesAgentWatches({ major: 2, minor: 60 })).toBe(true);
+    expect(takesAgentWatches({ major: 2, minor: 52 })).toBe(false);
+    expect(takesAgentWatches({ major: 3, minor: 0 })).toBe(false);
+    expect(takesAgentWatches(undefined)).toBe(false);
+  });
+
+  test("the end of daemon_outdated carries its detail, and reads back", () => {
+    const text = watchEndText("w1", "daemon_outdated", WATCH_AGENT_DAEMON_OUTDATED_END);
+    expect(JSON.parse(text)).toEqual({
+      tool: "ccmsg_watch",
+      type: "end",
+      id: "w1",
+      reason: "daemon_outdated",
+      detail:
+        "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、この登録を続けられなかった。daemon を更新した後 (`ccmsg daemon restart`) に登録し直せる",
+    });
+    expect(readWatchNotice(text)).toMatchObject({
+      id: "w1",
+      kind: "end",
+      reason: "daemon_outdated",
+    });
   });
 });
 

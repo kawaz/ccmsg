@@ -473,10 +473,13 @@ export type SidecarReplyResponse = Output<typeof SidecarReplyResponseSchema>;
 /** Payload of a module_hello the daemon took: the connection is the
  * session's, and the run is live until it closes. With the logins the
  * module decides the agent's note on a process that outlived its login by
- * (RunLoginsSchema, DR-0074 §18). */
+ * (RunLoginsSchema, DR-0074 §18), and the daemon's protocol, by which the
+ * module knows what the daemon takes (DR-0077 §14). A daemon of 2.52 or
+ * earlier says no protocol. */
 export const ModuleHelloResponseSchema = v.object({
   ok: v.literal(true),
   ...RunLoginsSchema.entries,
+  protocol: v.optional(ProtocolVersionSchema),
 });
 export type ModuleHelloResponse = Output<typeof ModuleHelloResponseSchema>;
 

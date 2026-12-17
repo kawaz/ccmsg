@@ -13,6 +13,7 @@
 //   - 同じプロセスの別の run (module の読み込み直し) が名乗ると、その run に watch.start で
 //     登録の写しを渡す
 //   - module の pipe で名乗っていない接続からは使えない
+//   - module_hello の答えは daemon の protocol を持つ (module が agent の登録を渡せる相手か判断する)
 //   - subagent / teammate の watch_run (agent_id 付き) は、record と status に agent_id を持ち、答えにも
 //     agent_id を返す。その owner が "session_id" / "cwd" の登録は invalid_args で断る
 import { describe, expect, test } from "bun:test";
@@ -298,7 +299,7 @@ describe("the watch's ops", () => {
     const { ctx, name } = await started();
     const pipe = openPipe(ctx);
     try {
-      await pipe.ask(name("run1"));
+      expect(await pipe.ask(name("run1"))).toMatchObject({ ok: true, protocol: PROTOCOL_VERSION });
       const run = await pipe.ask({ op: "watch_run", spec: SPEC, cwd: "/w", agent_id: "a1" });
       expect(run).toMatchObject({ ok: true, agent_id: "a1" });
       expect(await pipe.ask({ op: "watch_status", id: String(run.id) })).toMatchObject({

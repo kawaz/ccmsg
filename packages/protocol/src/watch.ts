@@ -23,10 +23,12 @@
 //   schemas.
 //
 // The hooks module bundles this file, so it imports nothing but valibot,
-// parse.ts, json-value.ts and watch-child.ts (and watch-notice.ts's types).
+// parse.ts, json-value.ts and watch-child.ts (and watch-notice.ts's and
+// protocol-version.ts's types).
 import * as v from "valibot";
 import { type JsonObject, JsonObjectSchema } from "./json-value.ts";
 import { jsonText, type Output, type Parsed, parseWith, strictObjectMessage } from "./parse.ts";
+import type { ProtocolVersion } from "./protocol-version.ts";
 import { type WatchBoundary, type WatchChildMatch, WatchIdSchema } from "./watch-child.ts";
 import type {
   WatchCwdListHead,
@@ -292,6 +294,33 @@ export function watchAgentSpecProblem(spec: WatchSpec): string | undefined {
   return `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${spec.owner}")。"session_id" と "cwd" は main のセッションだけが使える`;
 }
 
+/** The first protocol whose daemon and module take a registration of a
+ * subagent or a teammate (`agent_id`, §14). One of an earlier protocol drops
+ * the field: a daemon would keep it as the main conversation's, a module
+ * would add its texts to the main conversation. */
+export const WATCH_AGENT_PROTOCOL = { major: 2, minor: 53 } as const;
+
+/** Whether a party of `protocol` takes the registrations of subagents and
+ * teammates (WATCH_AGENT_PROTOCOL or later of its major). A party that names
+ * no protocol is of an earlier one. */
+export function takesAgentWatches(protocol: ProtocolVersion | undefined): boolean {
+  return (
+    protocol !== undefined &&
+    protocol.major === WATCH_AGENT_PROTOCOL.major &&
+    protocol.minor >= WATCH_AGENT_PROTOCOL.minor
+  );
+}
+
+/** What an agent is told when the daemon is of an earlier protocol than
+ * WATCH_AGENT_PROTOCOL: the head of the refusal of its `run`, and of the end
+ * of its registrations once such a daemon took the run's name (§14). */
+export const WATCH_AGENT_DAEMON_OUTDATED =
+  "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+
+/** The `detail` of the end of an agent's registration a daemon of an earlier
+ * protocol could not go on with (`daemon_outdated`, §14). */
+export const WATCH_AGENT_DAEMON_OUTDATED_END = `${WATCH_AGENT_DAEMON_OUTDATED}ので、この登録を続けられなかった。daemon を更新した後 (\`ccmsg daemon restart\`) に登録し直せる`;
+
 // --- the plan: a spec in milliseconds ------------------------------------------
 
 /** A spec's restart, in milliseconds. */
@@ -433,7 +462,10 @@ export type WatchRecord = Output<typeof WatchRecordSchema>;
  * `until`, an `on_error` run that ended with 0 (`succeeded`), a `never`
  * run that ended (`done`) or failed (`failed`), the subagent or teammate
  * that registered it is no more in the session (`agent_gone`: no text is
- * added, there being no conversation for it, §14). `moved` is an
+ * added, there being no conversation for it, §14), or the daemon the module
+ * was named by is of an earlier protocol than the agents' registrations
+ * (`daemon_outdated`: the daemon is not told, as it reads no such reason,
+ * §14). `moved` is an
  * `owner: "cwd"` registration the daemon moved to another session of its
  * cwd (§8): it ended in this session only, and goes on in the other, so the
  * module adds no text of its end and tells the daemon none. */
@@ -445,6 +477,7 @@ export const WatchEndReasonSchema = v.picklist([
   "done",
   "failed",
   "agent_gone",
+  "daemon_outdated",
   "moved",
 ]);
 export type WatchEndReason = Output<typeof WatchEndReasonSchema>;
@@ -883,8 +916,14 @@ export function watchFailureText(
 
 /** The text that the registration ended, and why (WT-Q14): one shape for
  * every end, told apart by `reason`. */
-export function watchEndText(id: string, reason: WatchEndReason): string {
-  const head: WatchEndHead = { tool: WATCH_NOTICE_TOOL, type: "end", id, reason };
+export function watchEndText(id: string, reason: WatchEndReason, detail?: string): string {
+  const head: WatchEndHead = {
+    tool: WATCH_NOTICE_TOOL,
+    type: "end",
+    id,
+    reason,
+    ...(detail !== undefined ? { detail } : {}),
+  };
   return JSON.stringify(head);
 }
 

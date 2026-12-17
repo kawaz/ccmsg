@@ -60,6 +60,7 @@ import {
   type WatchStatus,
   WatchStatusSchema,
   watchPlanOf,
+  takesAgentWatches,
   watchAgentSpecProblem,
   watchSpecProblem,
   watchStatusOf,
@@ -4021,7 +4022,7 @@ async function nameModuleRun(
   // as taken before the first of the requests on its pipe. It carries the
   // logins the module decides its note on a process left in another login by
   // (DR-0074 §18).
-  send(conn, { ok: true, ...runLoginFields(daemon, conn) });
+  send(conn, { ok: true, ...runLoginFields(daemon, conn), protocol: PROTOCOL_VERSION });
   refreshReadiness(daemon);
   // A live run is a process of the session (DR-0080 §1). Only its naming is
   // taken here: a run going is no end of the process, which the next round
@@ -4378,11 +4379,6 @@ const WATCH_MODULE_PROTOCOL = { major: 2, minor: 46 } as const;
  * One of an earlier protocol would send the notice without them. */
 const WATCH_AFTER_IN_READ_PROTOCOL = { major: 2, minor: 49 } as const;
 
-/** The first protocol whose module takes a registration of a subagent or a
- * teammate (`agent_id`, §14): one of an earlier protocol drops the field and
- * would add the registration's texts to the main conversation. */
-const WATCH_AGENT_PROTOCOL = { major: 2, minor: 53 } as const;
-
 /** Whether `protocol` is `least` or later (of the same major). */
 function protocolAtLeast(
   protocol: ProtocolVersion,
@@ -4398,7 +4394,7 @@ function protocolAtLeast(
  * registered `record`, it is of WATCH_AGENT_PROTOCOL or later. */
 function takesWatch(protocol: ProtocolVersion | undefined, record: WatchRecord): boolean {
   if (!takesWatches(protocol) || protocol === undefined) return false;
-  if (record.agent_id !== undefined && !protocolAtLeast(protocol, WATCH_AGENT_PROTOCOL)) {
+  if (record.agent_id !== undefined && !takesAgentWatches(protocol)) {
     return false;
   }
   const { match } = watchPlanOf(record.spec, record.registered_at);

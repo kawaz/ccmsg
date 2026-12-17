@@ -2,7 +2,9 @@
 // the daemon reads the process at the other end of the connection, takes its
 // parent as the Claude Code process, and checks the name against that
 // process's `sessions/<pid>.json`. A name it takes makes the connection the
-// session's, and the run live until the connection closes.
+// session's, and the run live until the connection closes. Its reply says
+// the daemon's protocol, by which the module knows what the daemon takes
+// (DR-0077 §14).
 //
 // The pipe here is the real one (`ccmsg sidecar pipe`), started by this test
 // process: the pipe's parent is this process, whose `sessions/<pid>.json` the
@@ -164,6 +166,7 @@ describe("module_hello on a pipe", () => {
       expect(reply).toEqual({
         ok: true,
         request_id: "m1",
+        protocol: PROTOCOL_VERSION,
         ...(own !== undefined && peer !== undefined
           ? { session_login: { bootsessionuuid: own.bootsessionuuid, asid: peer.asid } }
           : {}),

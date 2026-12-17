@@ -73,11 +73,13 @@ export const WatchFailureHeadSchema = v.object({
 });
 export type WatchFailureHead = Output<typeof WatchFailureHeadSchema>;
 
-/** The text that a registration ended, and why (WT-Q14). */
+/** The text that a registration ended, and why (WT-Q14): `detail` says
+ * what the agent can do about it, when the reason alone does not (§14). */
 export const WatchEndHeadSchema = v.object({
   ...NamedEntries,
   type: v.literal("end"),
   reason: WatchEndReasonSchema,
+  detail: v.optional(v.string()),
 });
 export type WatchEndHead = Output<typeof WatchEndHeadSchema>;
 

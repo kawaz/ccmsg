@@ -11,6 +11,9 @@
 //   - daemon の答えが agent_id を返さない (agent の登録を知らない古い daemon) 時は、登録を取り消して
 //     (watch_abort) 断り、実行を始めない。取り消しが断られた時は、登録の id と残っているかもしれない
 //     ことと、status / abort での確かめ方を返す
+//   - 名乗りの答えに protocol が無い (2.52 以前の) daemon に名乗り直すと、agent の登録はその daemon に
+//     報告されずに終わり、agent の会話に daemon_outdated の終わりの文 (理由と登録し直せること) を
+//     起こさずに足す。本体の登録はそのまま報告する
 //   - agent の登録の終わりの文は、その agent の会話に足す。その agent 自身の abort では足さず、
 //     本体など他の会話の abort では登録した agent の会話に足す。agent 自身の abort より先に Web UI の
 //     停止が通った時 (abort は断られる) は、その停止の終わりの文を agent の会話に足す
@@ -52,6 +55,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject, WatchRecord } from "@ccmsg/protocol";
 import { jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
 import { FORK_DESCRIPTION } from "@ccmsg/protocol/sidecar";
 import { watchEndText, watchMoveOffText } from "@ccmsg/protocol/watch";
 import {
@@ -136,6 +140,9 @@ function engine(options: { socket?: boolean } = {}) {
     stoppedFirst?: string;
     /** What `$.session.send` answers. */
     sendAnswer: { isDelivered: true } | { isDelivered: false; reason: string };
+    /** The protocol the daemon's reply to a name says (none: a daemon of
+     * 2.52 or earlier, whose reply says none). */
+    daemonProtocol?: { major: number; minor: number };
   } = {
     refuseChildSends: 0,
     stopped: [],
@@ -143,6 +150,7 @@ function engine(options: { socket?: boolean } = {}) {
     agents: [],
     echoesAgent: true,
     sendAnswer: { isDelivered: true },
+    daemonProtocol: PROTOCOL_VERSION,
   };
   let pendingAbort: { pipe: FakePipe; request: JsonObject } | undefined;
   const answer = (pipe: FakePipe, request: JsonObject, body: object): void => {
@@ -215,6 +223,12 @@ function engine(options: { socket?: boolean } = {}) {
         return;
       case "watch_status":
         answer(pipe, request, { ok: true, watches: [{ id: "w1", phase: "waiting" }] });
+        return;
+      case "module_hello":
+        answer(pipe, request, {
+          ok: true,
+          ...(control.daemonProtocol !== undefined ? { protocol: control.daemonProtocol } : {}),
+        });
         return;
       case "conversation_wake":
         answer(pipe, request, { ok: true, woken: true });
@@ -574,6 +588,43 @@ describe("a subagent's or a teammate's registration", () => {
     await settle();
     expect(e.childLines.slice(1)).toEqual([]);
     expect(e.state.heldAppends.get("a1")).toHaveLength(1);
+  });
+
+  test("named again by a daemon before the agents' registrations: they end with the reason said in the agent's conversation, and the main conversation's are reported as before", async () => {
+    const e = engine();
+    await named(e);
+    expect(await watchTool(e.$, e.state, { ...RUN, agentId: "a1" })).toBe('{"id":"w1"}');
+    expect(await watchTool(e.$, e.state, RUN)).toBe('{"id":"w2"}');
+    await settle();
+    // A daemon of 2.52 started in its place: its reply to the name says no
+    // protocol.
+    e.control.daemonProtocol = undefined;
+    e.asked.length = 0;
+    e.daemonPipe().exit(0);
+    await settle();
+    for (let i = 0; i < 50 && !e.asked.some((a) => a.op === "watch_report"); i++) {
+      startPipe(e.$, e.state);
+      await settle();
+    }
+    const report = e.asked.find((a) => a.op === "watch_report");
+    expect(report).toMatchObject({ running: [{ id: "w2" }], ended: [] });
+    expect(JSON.stringify(report)).not.toContain('"w1"');
+    expect(e.appendedTo).toEqual([
+      {
+        agentId: "a1",
+        text: watchEndText(
+          "w1",
+          "daemon_outdated",
+          "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、この登録を続けられなかった。daemon を更新した後 (`ccmsg daemon restart`) に登録し直せる",
+        ),
+      },
+    ]);
+    expect(e.childLines.filter((line) => line.id === "w1").map((line) => line.op)).toEqual([
+      "start",
+      "stop",
+      "forget",
+    ]);
+    expect(e.sentToAgents).toEqual([]);
   });
 
   test("its own abort adds nothing to its conversation", async () => {

@@ -304,6 +304,7 @@ message の行が 256 KiB を超えた通知 (会話に入るのはこの 1 行)
 - **Web UI**: Status 画面の一覧は本体と同じ範囲で、agent の登録の行は 1 行の状態に `agent <名前>` を加える。名前はそのセッションの agent の木 (DR-0072) にある名前で、木に無い間は `agent_id` である。停止の確認の文は、止めたことが登録した agent の会話に足されると言う
 - **btw の横道**: btw の fork (DR-0060) からの `run` は、`この btw の横道からは watch の run を使えない (通知の届け先が残らない)` で断る。fork は答えると終わり、通知を足す会話が残らない (agy の `run` と同じ、DR-0066 §11)。`status` と `abort` は受ける
 - **古い daemon**: daemon は `watch_run` の答えに、受けた `agent_id` をそのまま返す。module は、`agent_id` を送ったのに答えに無ければ、daemon がこの項目を知らない版 (protocol 2.52 以前) で本体の登録として受けたと判断し、その登録を `watch_abort` で取り消し、その答えを待つ。取り消せたら「ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった」に daemon の更新 (`ccmsg daemon restart`) の案内を続けて返す。取り消せたか確かめられなければ (断られた、答えが無い)、登録の id と daemon に残っているかもしれないことと理由を返し、`status` で確かめて残っていれば `abort` で止めるよう案内する。本体の登録として実行すると、module の読み込み直しの後の通知が本体の会話に行くためである
+- **古い daemon に名乗った時**: daemon は module の名乗り (`module_hello`) への答えに自身の protocol を持たせる (2.52 以前の daemon の答えには無い)。module は名乗りを受けられるたびに、その答えの protocol が 2.53 (`WATCH_AGENT_PROTOCOL`) 以上かを見る。2.53 より前か、protocol が無ければ、module が実行している agent の登録 (`agent_id` のあるもの) をその daemon に `watch_report` で渡さず、その場で終える (`reason` は `daemon_outdated`)。終わりの文は登録した agent の会話に起床無しで足し、`detail` に「ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、この登録を続けられなかった。daemon を更新した後 (`ccmsg daemon restart`) に登録し直せる」を持つ。daemon には終わりを報告しない (古い daemon はこの `reason` を読めない)。同じ名乗りで送る、daemon に伝えていない終わりのうち `agent_gone` のものも送らない (古い daemon のスキーマがこの値を読めず、一緒に送る本体の登録ごと断るため)。本体の登録はそのまま渡す。daemon が居ない間に古い版の plugin で動くセッションが daemon を起動すると (起動と `/clear`・`/resume` の `sidecar begin` は、そのセッションの plugin の CLI で daemon を起こす。DR-0002 §4 の新しい版が勝つ入れ替えは動いている daemon にだけ効く)、新しい版の module もこの古い daemon に名乗り直すため
 
 ### 統括の判断 (2026-12-10)
 
@@ -517,7 +518,7 @@ daemon から module へ (`module_request`、DR-0035 §3):
 
 - 登録の写し (`WatchRecord`) は、id・`spec`・登録の時刻・`cwd`・出力のファイルの置き場・実行しているセッションの id・登録した subagent / teammate (`agent_id`、本体の登録には無い)・実行の回数・続いた失敗の数・前回の実行と前回の通知の記録に加え、module だけが読む `changed` の比較の値 (`hash`、直前に選ばれた message の判定のハッシュ。実行の開始で子に渡す) と、続いた失敗のうち通知した回数 (`fail_noticed`、0〜2) を持つ (W9)
 - `status` と状態のファイル (§10) は、写しから `hash`・`fail_noticed`・置き場を除き、時刻を ISO 8601 (UTC) にし、種類 (`kind`、`every` の時は間隔の `every`) と段階 (`phase`: `running` / `failing` / `waiting`) を足したものである。状態のファイルは起動の直前の状態で書くため、`runs` と `last_run` は 1 つ前の実行までのものである
-- 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed`、登録した agent が居なくなった `agent_gone` を加えたものである (後の 3 つでは終わりの文を足さない)。module の判定の終わりの理由にはもう 1 つ `moved` (§8 の移動) があり、これは daemon に報告しない
+- 終わりの報告の `reason` は、登録の終わりの文の 4 つ (`abort` / `user_abort` / `until` / `succeeded`) に、`"never"` の実行が終わった `done` と失敗した `failed`、登録した agent が居なくなった `agent_gone` を加えたものである (後の 3 つでは終わりの文を足さない)。module の判定の終わりの理由には、古い daemon に名乗った時の `daemon_outdated` (「subagent と teammate の登録」) もあり、終わりの文は足すが daemon には報告しない。module の判定の終わりの理由にはもう 1 つ `moved` (§8 の移動) があり、これは daemon に報告しない
 - 1 つの登録が会話に足す文 (出力・失敗の通知、終わりの文) は、作った順に、前の追加が終わってから足す。前回の通知の記録 (`last_notice`) は過去に戻らない
 - daemon は登録を、名乗りで確かめたプロセス (pid と `sessions/<pid>.json` の `startedAt` の組、DR-0071 §4 の確認を通ったもの) に結び付ける。同じプロセスの別の run (module の読み込み直し) が名乗ると、そのプロセスの登録をその run に移して `watch.start` を頼む。同じ run の名乗り直し (中継プロセスの開き直し、daemon の再起動) では移さず、module の `watch_report` で写しを受け直す
 
@@ -753,7 +754,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 ### 段 8: subagent と teammate の登録
 
-- **内容**: tool の呼び出しの `agentId` を登録の `agent_id` にすること、`owner` の制限、btw の横道の `run` の拒否、通知と終わりの文の行き先、自分の `abort` を待つ間の終わりの文の預かり、居なくなった agent の登録の終わり (`agent_gone`) と預けた文の破棄、`watch_run` の `agent_id` とその答え、古い daemon の検出と取り消しの確認、`status` の項目と Web UI の `agent <名前>`、2.53 より前の module の run に agent の登録を渡さないこと (W25)、tool の説明、protocol 2.53
+- **内容**: tool の呼び出しの `agentId` を登録の `agent_id` にすること、`owner` の制限、btw の横道の `run` の拒否、通知と終わりの文の行き先、自分の `abort` を待つ間の終わりの文の預かり、居なくなった agent の登録の終わり (`agent_gone`) と預けた文の破棄、`watch_run` の `agent_id` とその答え、古い daemon の検出と取り消しの確認、名乗りの答えの protocol と古い daemon に名乗った時の agent の登録の終わり (`daemon_outdated`)、`status` の項目と Web UI の `agent <名前>`、2.53 より前の module の run に agent の登録を渡さないこと (W25)、tool の説明、protocol 2.53
 - **完了条件**:
   - subagent / teammate の `owner` を省いた登録と `"session_proc"` の登録は受け、`"session_id"` と `"cwd"` は module と daemon のどちらでも断る
   - 通知と終わりの文は登録した agent の会話に入り、本体の会話にも daemon の `conversation_wake` にも行かない。走っていない agent には文を預けて `$.session.send` の `.` で起こす
@@ -761,8 +762,9 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
   - `agent_id` を返さない daemon の答えでは、登録を取り消して実行を始めない。取り消せたか確かめられなければ、登録の id と残っているかもしれないことを返す
   - 自分の `abort` より先に他の停止が通った時は、その停止の終わりの文が登録した会話に入る
   - 起床に `No transcript found` と答えた agent の登録は終わり、預けたその登録の文は捨てられ、他の文は残る。他の理由で起こせない時は続く
+  - 2.53 の daemon で登録した agent の登録は、protocol を言わない daemon に名乗り直すと、その daemon に渡らずに終わり、agent の会話に `daemon_outdated` の終わりの文が入る。本体の登録はそのまま報告される
   - 同じプロセスで 2.53 より前の版に読み込み直された run には agent の登録を渡さず、2.53 以上の run が名乗ると `agent_id` ごと渡す
-- **実装の試験** (済み): `hooks/watch.test.ts` (agent の run の `watch_run` の `agent_id` と子への `start` の状態、通知が agent の会話だけに入ること、走っていない agent への預けと `.` の起床、`owner` の拒否、btw の横道の拒否、`agent_id` を返さない daemon での取り消しと取り消しが断られた時の文、Web UI の停止が自分の `abort` より先に通った時の終わりの文、居なくなった agent の登録の終わりと預けた文の破棄と agy の文が残ること、他の理由で起こせない時に続くこと、agent 自身の `abort` と本体の `abort`、daemon の `watch.stop`、`agent_id` のある `watch.start`)、`packages/protocol/test/watch.test.ts` (`watchAgentSpecProblem`、`agent_id` の写し・`status`・`watch_run` の読み戻し)、`packages/daemon/test/watch-op.test.ts` (実物の中継プロセスでの `agent_id` の登録と答えと `status`、`owner` の拒否)、`packages/daemon/test/watch-session-op.test.ts` (2.52 に読み込み直した run に渡さず 2.53 の run に `agent_id` ごと渡すこと)、`packages/webui/test/status-watches.dom.test.ts` (`agent <名前>` と木に無い時の id、停止の確認の文)
+- **実装の試験** (済み): `hooks/watch.test.ts` (agent の run の `watch_run` の `agent_id` と子への `start` の状態、通知が agent の会話だけに入ること、走っていない agent への預けと `.` の起床、`owner` の拒否、btw の横道の拒否、`agent_id` を返さない daemon での取り消しと取り消しが断られた時の文、Web UI の停止が自分の `abort` より先に通った時の終わりの文、居なくなった agent の登録の終わりと預けた文の破棄と agy の文が残ること、他の理由で起こせない時に続くこと、protocol を言わない daemon に名乗り直した時に agent の登録だけが終わって終わりの文が入り本体の登録が報告されること、agent 自身の `abort` と本体の `abort`、daemon の `watch.stop`、`agent_id` のある `watch.start`)、`packages/protocol/test/watch.test.ts` (`watchAgentSpecProblem`、`takesAgentWatches`、`daemon_outdated` の終わりの文の `detail` と読み戻し、`agent_id` の写し・`status`・`watch_run` の読み戻し)、`packages/daemon/test/watch-op.test.ts` (名乗りの答えの protocol、実物の中継プロセスでの `agent_id` の登録と答えと `status`、`owner` の拒否)、`packages/daemon/test/watch-session-op.test.ts` (2.52 に読み込み直した run に渡さず 2.53 の run に `agent_id` ごと渡すこと)、`packages/webui/test/status-watches.dom.test.ts` (`agent <名前>` と木に無い時の id、停止の確認の文)
 - **実機の確認の手順** (未実施。モデルの応答が要るため、kawaz の許可を取ってから行う。準備と観測は段 3 の手順 1 と同じで、加えて subagent の transcript (`subagents/agent-<id>.jsonl`) を見る):
   1. subagent の登録と再開: 試験用のセッションで subagent に `{ "op": "run", "description": "a1", "cmd": "date +%s", "restart": { "every": "30s" } }` を登録させてから答えを返させる。30 秒ごとに通知が subagent の transcript に入り (本体の transcript には入らない)、subagent が `.` で再開し、その turn の終わりに本体が起きることを確かめる
   2. `owner` の拒否: subagent に `"owner": "session_id"` の登録をさせ、断られることを確かめる
@@ -845,7 +847,7 @@ issue の議論で退けたもの。
 - subagent / teammate の登録は、その agent が答えを返した後も、kill された後も続く。待機中の teammate と終わった subagent は通知のたびに再開し、再開した agent の turn の終わりには本体も起きる (DR-0066 §7)。ユーザの中断と kill で終わった turn の後も、次の通知では起こす。不要になった登録は agent か本体が `abort` するか、Web UI で止める
 - 走っていない agent への文は module の 1 回の読み込みの間だけメモリに預かり、その agent の次の `turn.start` で足す。agent が居なくなったと分かった時 (「subagent と teammate の登録」の居なくなった agent) は登録を終えて預けた文を捨てる。`No transcript found` 以外の理由で起床が届かない間 (hook が断り続ける等) は、通知のたびに預かる文が増え、5 分ごとに起床を送り直す。module の読み込み直しで捨てられる
 - Status タブの「通知」は本体の transcript の行だけを読むため、subagent / teammate の登録の通知は項目に出ない。登録の一覧の行 (回数・前回の実行・`status` の `last_notice`) と、その agent の Timeline で見る
-- agent の登録は、2.53 より前の daemon では受けない (module が取り消して断る)。同じプロセスの module が 2.53 より前の版に読み込み直された間は、agent の登録は実行されない (W25)
+- agent の登録は、2.53 より前の daemon では受けない (module が取り消して断る)。実行中の agent の登録は、module が 2.53 より前の daemon に名乗り直した時点で終わる。daemon が更新されても戻らず、agent が登録し直す。同じプロセスの module が 2.53 より前の版に読み込み直された間は、agent の登録は実行されない (W25)
 - **変更対象の範囲**: hooks (tool の登録と handler、登録ごとの起動と判定、通知、会話への追加と起床の共用化 (`conversation-append.ts`))、CLI (watch の子プロセスのサブコマンド)、protocol (tool の入力のスキーマ、op、依頼、状態の形)、daemon (登録簿と保存、実行しているプロセスとの対応、状態の写し、`"cwd"` の移動、出力のファイルの削除、`session_status` への配信)、webui (Status 画面の一覧と停止)
 
 ## 関連

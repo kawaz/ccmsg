@@ -63,7 +63,11 @@ import {
 } from "@ccmsg/protocol/login-identity";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
-import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
+import {
+  PROTOCOL_VERSION,
+  type ProtocolVersion,
+  ProtocolVersionSchema,
+} from "@ccmsg/protocol/protocol-version";
 import { SessionStateFileTextSchema } from "@ccmsg/protocol/session-files";
 import {
   MODULE_REQUEST_EVENT,
@@ -228,6 +232,9 @@ interface OpenPipe {
   /** The logins the daemon's reply to the last name it took said
    * (DR-0074 §18). */
   logins?: RunLogins;
+  /** The protocol the daemon's reply to the last name it took said; none
+   * when it said none (a daemon of 2.52 or earlier, DR-0077 §14). */
+  daemonProtocol?: ProtocolVersion;
   /** The current login the daemon last pushed on this pipe, as new as any
    * reply's: the daemon pushes every read that changed it on a pipe it took
    * a name on, so a push read before a reply says what the reply says, and
@@ -353,6 +360,11 @@ const NamedTextSchema = jsonText(v.looseObject({ ok: v.literal(true) }));
 /** The logins that reply carries (DR-0074 §18); a daemon from before them
  * carries none. */
 const NamedLoginsTextSchema = jsonText(RunLoginsSchema);
+/** The daemon's protocol that reply carries; a daemon of 2.52 or earlier
+ * carries none. */
+const NamedProtocolTextSchema = jsonText(
+  v.looseObject({ protocol: v.optional(ProtocolVersionSchema) }),
+);
 const CurrentLoginLineSchema = jsonText(CurrentLoginStreamEventSchema);
 
 /** The logins the daemon told on the pipe open now, while it has the run's
@@ -368,6 +380,14 @@ export function pipeLogins(state: PipeState): RunLogins | undefined {
   return pushed.current_login === undefined
     ? held
     : { ...held, current_login: pushed.current_login };
+}
+
+/** The protocol of the daemon that has the run's name on the pipe open now,
+ * as its reply to the name said it (DR-0077 §14). Undefined while no pipe is
+ * named, and when the daemon said none (2.52 or earlier). */
+export function pipeDaemonProtocol(state: PipeState): ProtocolVersion | undefined {
+  const open = state.modulePipe.open;
+  return open !== undefined && isNamed(state) ? open.daemonProtocol : undefined;
 }
 
 /** The part of the plugin's package.json the name reads: the version the
@@ -901,6 +921,8 @@ async function nameRun(
       open.terminal = hello.hyoui_session_id;
       const logins = parseWith(NamedLoginsTextSchema, asked.text);
       open.logins = logins.ok ? logins.value : {};
+      const protocol = parseWith(NamedProtocolTextSchema, asked.text);
+      open.daemonProtocol = protocol.ok ? protocol.value.protocol : undefined;
       if (!logins.ok) {
         $.ui.log(`ccmsg pipe: the logins of the name do not read: ${logins.failure.summary}`, {
           to: "debug",

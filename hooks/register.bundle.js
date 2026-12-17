@@ -1827,6 +1827,12 @@ function watchAgentSpecProblem(spec) {
     return;
   return `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${spec.owner}")。"session_id" と "cwd" は main のセッションだけが使える`;
 }
+var WATCH_AGENT_PROTOCOL = { major: 2, minor: 53 };
+function takesAgentWatches(protocol) {
+  return protocol !== undefined && protocol.major === WATCH_AGENT_PROTOCOL.major && protocol.minor >= WATCH_AGENT_PROTOCOL.minor;
+}
+var WATCH_AGENT_DAEMON_OUTDATED = "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+var WATCH_AGENT_DAEMON_OUTDATED_END = `${WATCH_AGENT_DAEMON_OUTDATED}ので、この登録を続けられなかった。daemon を更新した後 (\`ccmsg daemon restart\`) に登録し直せる`;
 function matchPlanOf(match, waitMs) {
   const scopes = match?.scopes ?? [];
   const patterns = match?.patterns ?? (scopes.length === 0 ? ["."] : []);
@@ -1904,6 +1910,7 @@ var WatchEndReasonSchema = picklist([
   "done",
   "failed",
   "agent_gone",
+  "daemon_outdated",
   "moved"
 ]);
 var WatchStopReasonSchema = picklist(["abort", "user_abort", "moved"]);
@@ -2132,8 +2139,14 @@ function watchFailureText(id, failures, run, stderrHead) {
   };
   return JSON.stringify(head);
 }
-function watchEndText(id, reason) {
-  const head = { tool: WATCH_NOTICE_TOOL, type: "end", id, reason };
+function watchEndText(id, reason, detail) {
+  const head = {
+    tool: WATCH_NOTICE_TOOL,
+    type: "end",
+    id,
+    reason,
+    ...detail !== undefined ? { detail } : {}
+  };
   return JSON.stringify(head);
 }
 
@@ -4136,8 +4149,9 @@ function judgeHost($, state, recordOf) {
     ended: (id, reason) => {
       state.watch.judges.delete(id);
       toChild($, state, { op: "forget", id, dir: recordOf().dir });
-      if (reason !== "moved")
+      if (reason !== "moved" && reason !== "daemon_outdated") {
         reportWatches($, state, [], [{ id, reason }]);
+      }
     },
     sessionId: () => state.sid ?? recordOf().session_id
   };
@@ -4190,12 +4204,24 @@ function listenForNames($, state) {
     return;
   state.watch.listening = true;
   state.modulePipe.namedListeners.push(() => {
+    const outdated = !takesAgentWatches(pipeDaemonProtocol(state));
+    if (outdated)
+      endAgentWatches($, state);
     const running = [...state.watch.judges.values()].map((judge) => judge.report);
-    const ended = state.watch.endedUntold.splice(0);
+    const ended = state.watch.endedUntold.splice(0).filter((end) => !outdated || end.reason !== "agent_gone");
     if (running.length === 0 && ended.length === 0)
       return;
     reportWatches($, state, running, ended);
   });
+}
+function endAgentWatches($, state) {
+  for (const judge of state.watch.judges.values()) {
+    const { record } = judge;
+    if (record.agent_id === undefined)
+      continue;
+    judge.abort("daemon_outdated");
+    conversationOf($, state, record).then((to) => appendToConversation($, state, to, watchEndText(record.id, "daemon_outdated", WATCH_AGENT_DAEMON_OUTDATED_END), { wake: false, key: heldKey(record.id) }));
+  }
 }
 async function startWatch($, state, args) {
   const { record } = args;
@@ -4252,7 +4278,7 @@ function refusalOf(text) {
   return refusal.ok ? refusal.value.error.msg : undefined;
 }
 async function takeBack($, state, id) {
-  const head = "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+  const head = WATCH_AGENT_DAEMON_OUTDATED;
   const asked = await pipeOp($, state, { op: "watch_abort", id });
   if (asked.kind === "answered" && parseWith(WatchAbortResponseTextSchema, asked.text).ok) {
     return `${head}ので、登録しなかった。${UPDATE_DAEMON}`;
@@ -4565,6 +4591,7 @@ var PushLineSchema = jsonText(looseObject({ ev: string() }));
 var ModuleRequestLineSchema = jsonText(ModuleRequestEnvelopeSchema);
 var NamedTextSchema = jsonText(looseObject({ ok: literal(true) }));
 var NamedLoginsTextSchema = jsonText(RunLoginsSchema);
+var NamedProtocolTextSchema = jsonText(looseObject({ protocol: optional(ProtocolVersionSchema) }));
 var CurrentLoginLineSchema = jsonText(CurrentLoginStreamEventSchema);
 function pipeLogins(state) {
   const open = state.modulePipe.open;
@@ -4575,6 +4602,10 @@ function pipeLogins(state) {
     return open.logins;
   const { current_login: _told, ...held } = open.logins;
   return pushed.current_login === undefined ? held : { ...held, current_login: pushed.current_login };
+}
+function pipeDaemonProtocol(state) {
+  const open = state.modulePipe.open;
+  return open !== undefined && isNamed(state) ? open.daemonProtocol : undefined;
 }
 var PackageVersionTextSchema = jsonText(object({ version: string() }));
 async function pluginVersion($) {
@@ -4953,6 +4984,8 @@ async function nameRun($, state, open, sid, attempt) {
       open.terminal = hello.hyoui_session_id;
       const logins = parseWith(NamedLoginsTextSchema, asked.text);
       open.logins = logins.ok ? logins.value : {};
+      const protocol = parseWith(NamedProtocolTextSchema, asked.text);
+      open.daemonProtocol = protocol.ok ? protocol.value.protocol : undefined;
       if (!logins.ok) {
         $.ui.log(`ccmsg pipe: the logins of the name do not read: ${logins.failure.summary}`, {
           to: "debug"

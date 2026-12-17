@@ -305,17 +305,19 @@ describe("the logins a module is told (DR-0074 §18)", () => {
       };
       expect(await name(100023)).toEqual({
         ok: true,
+        protocol: PROTOCOL_VERSION,
         session_login: { bootsessionuuid: UUID, asid: 100023 },
         login: OWN,
         current_login: { bootsessionuuid: UUID, asid: 100500 },
       });
       expect(await name(undefined)).toEqual({
         ok: true,
+        protocol: PROTOCOL_VERSION,
         login: OWN,
         current_login: { bootsessionuuid: UUID, asid: 100500 },
       });
       fakeLogin(ctx, [], undefined);
-      expect(await name(100023)).toEqual({ ok: true });
+      expect(await name(100023)).toEqual({ ok: true, protocol: PROTOCOL_VERSION });
       session.close();
       harness.dispose();
     } finally {
