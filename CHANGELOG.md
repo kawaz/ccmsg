@@ -6,24 +6,24 @@ claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Chang
 
 2026-12-17
 
-- tool `watch` を subagent・teammate からも使えるようにした。登録の持ち主は `owner: "session_proc"` (default) だけで、`"session_id"` と `"cwd"` は断る。通知と登録の終わりの行は登録した agent の会話に入り、止まっている agent は起き、終わった subagent は続きから再開する。agent が turn を終えても登録はプロセスが終わるまで続く。btw の横道からの登録は断る (DR-0077「subagent と teammate の登録」)
-- 登録した agent がセッションに居なくなった (起こそうとした時に Claude Code がその agent の transcript が無いと答えた) 時は、その登録を終え、その agent のために預けていた通知を捨てる
-- `status` の各項目と Status タブの watch の行に、登録した agent (`agent_id`、行では `agent <名前>`) を出す。本体からも agent の登録を `status` で見て `abort` で止められる
-- protocol は 2.53。daemon が 2.52 以前の時は agent の登録を受けず、daemon の更新を案内する。実行中の agent の登録は、module が 2.52 以前の daemon に繋ぎ直した時点で終わり、その旨と daemon の更新後に登録し直せることが agent の会話に入る。動いているセッションでは、module が新しくなる (再起動か `/reload-plugins`) まで agent からの呼び出しは断られる
+- tool `watch` を subagent・teammate からも使えるようにした。`owner` に指定できるのは `"session_proc"` (default) だけで、`"session_id"` と `"cwd"` は拒否する。通知と登録終了のメッセージは登録した agent の会話に追加され、アイドル中の agent は起床し、終了済みの subagent は続きから再開する。agent が turn を終えても、登録はプロセスが終了するまで続く。btw の fork からの登録は拒否する (DR-0077「subagent と teammate の登録」)
+- 登録した agent がセッションに存在しなくなった場合 (起床させようとした時に、Claude Code がその agent の transcript が無いと応答した場合) は、その登録を終了し、その agent 宛てに保留していた通知を破棄する
+- `status` の各項目と Status タブの watch の行に、登録した agent (`agent_id`、行では `agent <名前>`) を表示する。メインセッションからも、agent の登録を `status` で確認して `abort` で停止できる
+- protocol は 2.53。daemon が 2.52 以前の場合は agent の登録を受け付けず、daemon の更新を促す。実行中の agent の登録は、module が 2.52 以前の daemon に再接続した時点で終了し、終了した理由と、daemon の更新後に再登録できることを agent の会話に追加する。起動中のセッションでは、module を更新する (再起動か `/reload-plugins`) まで agent からの呼び出しは拒否される
 
 ## v0.552.0 <a id="v0.552.0"></a>
 
 2026-12-15
 
-- Timeline のツールバーの右端の ⤒ ⤓ を、横の余白を持たない正方形のボタンにし、2 つの間も詰めた
-- Timeline のツールバーの左の絵文字の並びの間隔を少し広げた
+- Timeline のツールバー右端の ⤒ ⤓ を、左右の padding を持たない正方形のボタンにし、ボタンの間隔も詰めた
+- Timeline のツールバー左側の絵文字アイコンの間隔を少し広げた
 
 ## v0.551.0 <a id="v0.551.0"></a>
 
 2026-12-15
 
-- セッションのプロセスだけが現在のログインと別のログインに残っていて、daemon が現在のログインで動いている時、そのセッション本体のエージェントに「現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。」を、現在のログインごとに 1 回だけ足す。足すのはターンの開始時と、ターンの途中で daemon が入れ替わった時で、止まっているセッションは起こさない。subagent・teammate には足さない (DR-0074 §18)
-- daemon は module の名乗りへの応答にセッション・daemon・現在のログインを含め、現在のログインが変わると module にも知らせる。protocol は 2.52 で、動いているセッションは再起動するまで案内が出ない
+- セッションのプロセスだけが現在のログインとは別のログインに残り、daemon は現在のログインで動作している場合、そのメインセッションのエージェントのコンテキストに「現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。」を、現在のログインごとに 1 回だけ追加する。追加するのはターンの開始時と、ターンの途中で daemon が切り替わった時で、アイドル中のセッションは起床させない。subagent・teammate には追加しない (DR-0074 §18)
+- daemon は `module_hello` のレスポンスにセッション・daemon・現在のログインを含め、現在のログインが変わると module にも通知する。protocol は 2.52 で、起動中のセッションは再起動するまでこのメッセージが追加されない
 
 ## v0.550.0 <a id="v0.550.0"></a>
 
