@@ -3,24 +3,25 @@
 // watch child (`ccmsg sidecar watch`) the module holds open.
 //
 // 保証内容:
-//   - subagent / teammate の run は watch_run に agent_id を付けて daemon に頼み、その登録の通知は
-//     その agent の会話に足される (本体の会話にも daemon の conversation_wake にも行かない)。
-//     走っていない agent には文を預けて、$.session.send の `.` で起こす
-//   - subagent / teammate の owner が "session_id" / "cwd" の登録と、btw の横道の run は、daemon に
-//     頼まずに断る
-//   - daemon の答えが agent_id を返さない (agent の登録を知らない古い daemon) 時は、登録を取り消して
-//     (watch_abort) 断り、実行を始めない。取り消しが断られた時は、登録の id と残っているかもしれない
-//     ことと、status / abort での確かめ方を返す
-//   - 名乗りの答えに protocol が無い (2.52 以前の) daemon に名乗り直すと、agent の登録はその daemon に
-//     報告されずに終わり、agent の会話に daemon_outdated の終わりの文 (理由と登録し直せること) を
-//     起こさずに足す。本体の登録はそのまま報告する
-//   - agent の登録の終わりの文は、その agent の会話に足す。その agent 自身の abort では足さず、
-//     本体など他の会話の abort では登録した agent の会話に足す。agent 自身の abort より先に Web UI の
-//     停止が通った時 (abort は断られる) は、その停止の終わりの文を agent の会話に足す
-//   - 起床に Claude Code が「transcript が無い」と答えた agent (セッションにもう居ない) の登録は終わり
-//     (agent_gone を daemon に報告)、その agent に預けたその登録の文を捨てる。他の文 (agy の応答) は
-//     捨てない。他の理由で起こせなかった時は登録を続ける
-//   - daemon の watch.start の record が agent_id を持てば、その agent の会話に通知を足す
+//   - subagent / teammate の run は watch_run に agent_id を付けて daemon にリクエストし、その登録の
+//     通知はその agent の会話に追加される (メインの会話にも daemon の conversation_wake にも行かない)。
+//     実行中でない agent 宛てのメッセージは保留し、$.session.send の `.` で起床させる
+//   - subagent / teammate の owner が "session_id" / "cwd" の登録と、btw の fork からの run は、daemon
+//     にリクエストせずに拒否する
+//   - daemon のレスポンスが agent_id を含まない (agent の登録に対応していない古い daemon) 時は、登録を
+//     取り消して (watch_abort) 拒否し、実行を始めない。取り消しが拒否された時は、登録の id と、登録が
+//     残っている可能性があることと、status / abort での確認方法を返す
+//   - module_hello のレスポンスに protocol が無い (2.52 以前の) daemon に再接続して module_hello を送る
+//     と、agent の登録はその daemon に報告されずに終了し、agent の会話に daemon_outdated の登録終了の
+//     メッセージ (理由と再登録できること) を起床させずに追加する。メインセッションの登録はそのまま報告する
+//   - agent の登録の登録終了のメッセージは、その agent の会話に追加する。その agent 自身の abort では
+//     追加せず、メインセッションなど他の会話の abort では登録した agent の会話に追加する。agent 自身の
+//     abort より先に Web UI の停止が成功した時 (abort は拒否される) は、その停止の登録終了のメッセージを
+//     agent の会話に追加する
+//   - 起床メッセージに Claude Code が「transcript が無い」と応答した agent (セッションにもう存在しない)
+//     の登録は終了し (agent_gone を daemon に報告)、その agent 宛てに保留したその登録のメッセージを破棄
+//     する。他のメッセージ (agy の応答) は破棄しない。他の理由で起床させられなかった時は登録を続ける
+//   - daemon の watch.start の record が agent_id を持てば、その agent の会話に通知を追加する
 //   - 登録の時点のエラー (every が 1 秒未満) は、daemon に頼まずに断る。owner が "session_id" と
 //     "cwd" の登録は daemon に頼む
 //   - run は daemon の watch_run で id と置き場を受けてから、watch の子プロセスを開いて
@@ -351,7 +352,7 @@ describe("who may call it", () => {
     await named(e);
     for (const owner of ["session_id", "cwd"]) {
       expect(await watchTool(e.$, e.state, { ...RUN, owner, agentId: "a1" })).toBe(
-        `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える。何もしていない`,
+        `subagent / teammate の登録の owner に指定できるのは "session_proc" (default) だけ (指定値: "${owner}")。"session_id" と "cwd" はメインセッションだけが指定できる。何もしていない`,
       );
     }
     expect(e.asked).toEqual([]);
@@ -370,7 +371,7 @@ describe("who may call it", () => {
       },
     ];
     expect(await watchTool(e.$, e.state, { ...RUN, agentId: "f1" })).toBe(
-      "この btw の横道からは watch の run を使えない (通知の届け先が残らない)。何もしていない",
+      "btw の fork からは watch の run を使えない (fork は応答を返すと終了し、通知の追加先が残らない)。何もしていない",
     );
     expect(e.asked).toEqual([]);
   });
@@ -520,7 +521,7 @@ describe("a subagent's or a teammate's registration", () => {
     await named(e);
     e.control.echoesAgent = false;
     expect(await watchTool(e.$, e.state, { ...RUN, agentId: "a1" })).toBe(
-      "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった。daemon を更新する (`ccmsg daemon restart`)",
+      "ccmsg の daemon がこの plugin より古く、subagent / teammate の登録に対応していないため、登録しなかった。daemon を更新する (`ccmsg daemon restart`)",
     );
     await settle();
     expect(e.asked.map((a) => a.op)).toEqual(["watch_run", "watch_abort"]);
@@ -534,7 +535,7 @@ describe("a subagent's or a teammate's registration", () => {
     e.control.abortRefusal = { code: "internal", msg: "boom" };
     const result = await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
     expect(result).toBe(
-      'ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない。登録 w1 を取り消せたか確かめられなかったので、daemon に残っているかもしれない (boom)。status で確かめ、残っていれば { "op": "abort", "id": "w1" } で止める。daemon を更新する (`ccmsg daemon restart`)',
+      'ccmsg の daemon がこの plugin より古く、subagent / teammate の登録に対応していない。登録 w1 を取り消せたか確認できなかったため、daemon に登録が残っている可能性がある (boom)。status で確認し、残っていれば { "op": "abort", "id": "w1" } で停止する。daemon を更新する (`ccmsg daemon restart`)',
     );
     expect(e.childLines).toEqual([]);
   });
@@ -615,7 +616,7 @@ describe("a subagent's or a teammate's registration", () => {
         text: watchEndText(
           "w1",
           "daemon_outdated",
-          "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、この登録を続けられなかった。daemon を更新した後 (`ccmsg daemon restart`) に登録し直せる",
+          "ccmsg の daemon がこの plugin より古く、subagent / teammate の登録に対応していないため、この登録を継続できなかった。daemon を更新した後 (`ccmsg daemon restart`) に再登録できる",
         ),
       },
     ]);

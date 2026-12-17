@@ -236,8 +236,9 @@ describe("when the daemon saves", () => {
     saver.note([SID_A, SID_B]);
     expect(waits).toHaveLength(2);
     expect(waits[1]?.ms).toBe(SAVE_SETTLE_MS);
-    // fire が始めた保存の書き終わりを待つ。待たずに終えると、試験の後始末が一時
-    // ディレクトリを消した後に保存が書き、ディレクトリが作り直されて残る。
+    // fire が開始した保存処理の完了を待つ。待たずに終了すると、テストのクリーンアップ
+    // (afterEach) が一時ディレクトリを削除した後に保存処理が書き込み、ディレクトリが
+    // 再作成されて残る。
     await saver.save();
   });
 

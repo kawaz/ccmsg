@@ -4,7 +4,7 @@
 //   (`current_login`: 既知ならログイン、GUI のログインが無ければ null、不明なら
 //   項目なし) を含む
 // - 利用者の hello は、現在のログインを読み直してから応答する
-// - 読み取りの結果が前回と異なる場合は、user role の購読者と、名乗りを受けた
+// - 読み取りの結果が前回と異なる場合は、user role の購読者と、module_hello を受けた
 //   hooks module の pipe に `ev:"current_login"` を push する。module 以外の
 //   セッションの接続には送らない
 // - module_hello の応答は、セッションのプロセスのログイン (`session_login`、pipe の
@@ -325,9 +325,9 @@ describe("the logins a module is told (DR-0074 §18)", () => {
     }
   });
 
-  // 現在のログインの読み取りが変化した時は、名乗りを受けた module の pipe にも
-  // push する (module が turn の途中で判定するため)。名乗っていない接続には
-  // 送らない。
+  // 現在のログインの読み取りが変化した時は、module_hello を受けた module の pipe
+  // にも push する (module が turn の途中で判定するため)。module_hello を送って
+  // いない接続には送らない。
   test("a read that differs is pushed on every named module's pipe", async () => {
     const ctx = await startInProcessDaemon();
     try {

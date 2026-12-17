@@ -16,8 +16,9 @@
 //   - status の種類 (restart の値と every の間隔) と段階 (実行中・失敗中・起動待ち) は
 //     record から導く
 //   - daemon の停止の理由には、同じ cwd の他のセッションへの移動 ("moved") がある
-//   - subagent / teammate の登録の owner は "session_proc" (省略を含む) だけで、"session_id" と
-//     "cwd" は断る。登録した agent (agent_id) は record と status に載り、main の登録には無い
+//   - subagent / teammate の登録の owner に指定できるのは "session_proc" (省略を含む) だけで、
+//     "session_id" と "cwd" は拒否する。登録した agent (agent_id) は record と status に含まれ、
+//     メインセッションの登録には無い
 import { describe, expect, test } from "bun:test";
 import { parseWith } from "../src/parse.ts";
 import {
@@ -194,7 +195,7 @@ describe("watchAgentSpecProblem", () => {
     expect(watchAgentSpecProblem({ ...base, owner: "session_proc" })).toBeUndefined();
     for (const owner of ["session_id", "cwd"] as const) {
       expect(watchAgentSpecProblem({ ...base, owner })).toBe(
-        `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える`,
+        `subagent / teammate の登録の owner に指定できるのは "session_proc" (default) だけ (指定値: "${owner}")。"session_id" と "cwd" はメインセッションだけが指定できる`,
       );
     }
   });
@@ -217,7 +218,7 @@ describe("takesAgentWatches and the end of an agent's registration", () => {
       id: "w1",
       reason: "daemon_outdated",
       detail:
-        "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、この登録を続けられなかった。daemon を更新した後 (`ccmsg daemon restart`) に登録し直せる",
+        "ccmsg の daemon がこの plugin より古く、subagent / teammate の登録に対応していないため、この登録を継続できなかった。daemon を更新した後 (`ccmsg daemon restart`) に再登録できる",
     });
     expect(readWatchNotice(text)).toMatchObject({
       id: "w1",

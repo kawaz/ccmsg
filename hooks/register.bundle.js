@@ -1825,14 +1825,14 @@ function watchSpecProblem(spec, now) {
 function watchAgentSpecProblem(spec) {
   if (spec.owner === undefined || spec.owner === "session_proc")
     return;
-  return `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${spec.owner}")。"session_id" と "cwd" は main のセッションだけが使える`;
+  return `subagent / teammate の登録の owner に指定できるのは "session_proc" (default) だけ (指定値: "${spec.owner}")。"session_id" と "cwd" はメインセッションだけが指定できる`;
 }
 var WATCH_AGENT_PROTOCOL = { major: 2, minor: 53 };
 function takesAgentWatches(protocol) {
   return protocol !== undefined && protocol.major === WATCH_AGENT_PROTOCOL.major && protocol.minor >= WATCH_AGENT_PROTOCOL.minor;
 }
-var WATCH_AGENT_DAEMON_OUTDATED = "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
-var WATCH_AGENT_DAEMON_OUTDATED_END = `${WATCH_AGENT_DAEMON_OUTDATED}ので、この登録を続けられなかった。daemon を更新した後 (\`ccmsg daemon restart\`) に登録し直せる`;
+var WATCH_AGENT_DAEMON_OUTDATED = "ccmsg の daemon がこの plugin より古く、subagent / teammate の登録に対応していない";
+var WATCH_AGENT_DAEMON_OUTDATED_END = `${WATCH_AGENT_DAEMON_OUTDATED}ため、この登録を継続できなかった。daemon を更新した後 (\`ccmsg daemon restart\`) に再登録できる`;
 function matchPlanOf(match, waitMs) {
   const scopes = match?.scopes ?? [];
   const patterns = match?.patterns ?? (scopes.length === 0 ? ["."] : []);
@@ -2502,7 +2502,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 53 };
+var PROTOCOL_VERSION = { major: 2, minor: 54 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -3463,8 +3463,8 @@ var WATCH_DESCRIPTION = [
   '- 停止して待っている間に通知が届くと、続けて起床用の `.` のみの文が届き、ターンが始まる。`.` には返信せず、追加された `{"tool":"ccmsg_watch",` で始まる通知を読む（入れ違いで作業中にも届くことがある。ユーザの中断で止まった後は届かず、次の入力の後に読める）',
   '- 登録が終わると（`until`、`"on_error"` の成功、Web UI での停止）、`type` が `"end"` で `reason` を持つ 1 行が追加される（ターンは始まらない）。自分の `abort` では返り値がその行になる。`"never"` は実行が終わると黙って消える。`id` の無い行は、同じ cwd の `"cwd"` の登録の移動の予告・取り消し・一覧（`type` が `"move_ahead"` / `"move_off"` / `"cwd_list"`、ターンは始まらない）。その `watches` の各項目は `status` の 1 件と同じ形で、移る時刻 `moves_at` が付くことがある',
   "- コマンドには環境変数 `CCMSG_WATCH_STATE` で登録の状態の JSON ファイル（`status` と同じ内容）のパスが渡る。前回の実行の時刻や終了コードを読める。標準入力には何も渡さない",
-  "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。daemon が居ないと登録・`status`・`abort` はできない",
-  '- subagent / teammate からも使える。その登録の `owner` は `"session_proc"`（default）だけで、通知・終わりの行は登録した agent の会話に届く（止まっていれば起床用の `.` が親からの文として届き、終わった subagent は続きから再開する）。agent が turn を終えても登録は続くので、不要になったら `abort` する。`status` と `abort` の範囲はセッションの登録全部で、agent の登録の項目は `agent_id` を持つ',
+  "- 呼び出しは permission の確認を通る（auto mode では classifier が `cmd` を見て判定する）。登録の後の起動し直しは確認しない。daemon が起動していないと登録・`status`・`abort` はできない",
+  '- subagent / teammate からも使える。その場合に `owner` に指定できるのは `"session_proc"`（default）だけで、通知と登録終了の行は登録した agent の会話に追加される（アイドル中なら起床用の `.` が親からのメッセージとして届き、終了済みの subagent は続きから再開する）。agent が turn を終えても登録は続くため、不要になったら `abort` する。`status` と `abort` の対象はセッションの全登録で、agent の登録の項目は `agent_id` を持つ',
   "- 通知は会話に残り後の request のたびに載るため、変化の多い出力を見張るとコンテキストを消費し続ける。不要になった登録は `abort` する"
 ].join(`
 `);
@@ -4281,10 +4281,10 @@ async function takeBack($, state, id) {
   const head = WATCH_AGENT_DAEMON_OUTDATED;
   const asked = await pipeOp($, state, { op: "watch_abort", id });
   if (asked.kind === "answered" && parseWith(WatchAbortResponseTextSchema, asked.text).ok) {
-    return `${head}ので、登録しなかった。${UPDATE_DAEMON}`;
+    return `${head}ため、登録しなかった。${UPDATE_DAEMON}`;
   }
-  const why = asked.kind === "answered" ? refusalOf(asked.text) ?? `答えが読めない: ${asked.text.slice(0, 200)}` : notAnswered(asked);
-  return `${head}。登録 ${id} を取り消せたか確かめられなかったので、daemon に残っているかもしれない (${why})。status で確かめ、残っていれば { "op": "abort", "id": "${id}" } で止める。${UPDATE_DAEMON}`;
+  const why = asked.kind === "answered" ? refusalOf(asked.text) ?? `レスポンスを解釈できない: ${asked.text.slice(0, 200)}` : notAnswered(asked);
+  return `${head}。登録 ${id} を取り消せたか確認できなかったため、daemon に登録が残っている可能性がある (${why})。status で確認し、残っていれば { "op": "abort", "id": "${id}" } で停止する。${UPDATE_DAEMON}`;
 }
 async function isFork($, state, agentId) {
   try {
@@ -4311,7 +4311,7 @@ async function watchTool($, state, e) {
       if (problem !== undefined)
         return `${problem}。何もしていない`;
       if (agentId !== undefined && await isFork($, state, agentId)) {
-        return "この btw の横道からは watch の run を使えない (通知の届け先が残らない)。何もしていない";
+        return "btw の fork からは watch の run を使えない (fork は応答を返すと終了し、通知の追加先が残らない)。何もしていない";
       }
       const cwd = await $.session.root();
       const sid = state.sid ?? await $.session.id();

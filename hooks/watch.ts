@@ -555,13 +555,13 @@ async function takeBack($: Engine, state: WatchHost, id: string): Promise<string
   const head = WATCH_AGENT_DAEMON_OUTDATED;
   const asked = await pipeOp($, state, { op: "watch_abort", id });
   if (asked.kind === "answered" && parseWith(WatchAbortResponseTextSchema, asked.text).ok) {
-    return `${head}ので、登録しなかった。${UPDATE_DAEMON}`;
+    return `${head}ため、登録しなかった。${UPDATE_DAEMON}`;
   }
   const why =
     asked.kind === "answered"
-      ? (refusalOf(asked.text) ?? `答えが読めない: ${asked.text.slice(0, 200)}`)
+      ? (refusalOf(asked.text) ?? `レスポンスを解釈できない: ${asked.text.slice(0, 200)}`)
       : notAnswered(asked);
-  return `${head}。登録 ${id} を取り消せたか確かめられなかったので、daemon に残っているかもしれない (${why})。status で確かめ、残っていれば { "op": "abort", "id": "${id}" } で止める。${UPDATE_DAEMON}`;
+  return `${head}。登録 ${id} を取り消せたか確認できなかったため、daemon に登録が残っている可能性がある (${why})。status で確認し、残っていれば { "op": "abort", "id": "${id}" } で停止する。${UPDATE_DAEMON}`;
 }
 
 /** Whether the agent `agentId` is a btw's fork, which ends once it answers
@@ -595,7 +595,7 @@ export async function watchTool<E>($: Engine, state: WatchHost & ForkState, e: E
         watchSpecProblem(value.spec, now);
       if (problem !== undefined) return `${problem}。何もしていない`;
       if (agentId !== undefined && (await isFork($, state, agentId))) {
-        return "この btw の横道からは watch の run を使えない (通知の届け先が残らない)。何もしていない";
+        return "btw の fork からは watch の run を使えない (fork は応答を返すと終了し、通知の追加先が残らない)。何もしていない";
       }
       const cwd = await $.session.root();
       const sid = state.sid ?? (await $.session.id());

@@ -291,7 +291,7 @@ export function watchSpecProblem(spec: WatchSpec, now: number): string | undefin
  * the process. */
 export function watchAgentSpecProblem(spec: WatchSpec): string | undefined {
   if (spec.owner === undefined || spec.owner === "session_proc") return undefined;
-  return `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${spec.owner}")。"session_id" と "cwd" は main のセッションだけが使える`;
+  return `subagent / teammate の登録の owner に指定できるのは "session_proc" (default) だけ (指定値: "${spec.owner}")。"session_id" と "cwd" はメインセッションだけが指定できる`;
 }
 
 /** The first protocol whose daemon and module take a registration of a
@@ -315,11 +315,11 @@ export function takesAgentWatches(protocol: ProtocolVersion | undefined): boolea
  * WATCH_AGENT_PROTOCOL: the head of the refusal of its `run`, and of the end
  * of its registrations once such a daemon took the run's name (§14). */
 export const WATCH_AGENT_DAEMON_OUTDATED =
-  "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+  "ccmsg の daemon がこの plugin より古く、subagent / teammate の登録に対応していない";
 
 /** The `detail` of the end of an agent's registration a daemon of an earlier
  * protocol could not go on with (`daemon_outdated`, §14). */
-export const WATCH_AGENT_DAEMON_OUTDATED_END = `${WATCH_AGENT_DAEMON_OUTDATED}ので、この登録を続けられなかった。daemon を更新した後 (\`ccmsg daemon restart\`) に登録し直せる`;
+export const WATCH_AGENT_DAEMON_OUTDATED_END = `${WATCH_AGENT_DAEMON_OUTDATED}ため、この登録を継続できなかった。daemon を更新した後 (\`ccmsg daemon restart\`) に再登録できる`;
 
 // --- the plan: a spec in milliseconds ------------------------------------------
 

@@ -13,9 +13,11 @@
 //   - 同じプロセスの別の run (module の読み込み直し) が名乗ると、その run に watch.start で
 //     登録の写しを渡す
 //   - module の pipe で名乗っていない接続からは使えない
-//   - module_hello の答えは daemon の protocol を持つ (module が agent の登録を渡せる相手か判断する)
-//   - subagent / teammate の watch_run (agent_id 付き) は、record と status に agent_id を持ち、答えにも
-//     agent_id を返す。その owner が "session_id" / "cwd" の登録は invalid_args で断る
+//   - module_hello のレスポンスは daemon の protocol を含む (module は、agent の登録を送れる daemon
+//     かをこれで判断する)
+//   - subagent / teammate の watch_run (agent_id 付き) は、record と status に agent_id を持ち、
+//     レスポンスにも agent_id を含める。その owner が "session_id" / "cwd" の登録は invalid_args で
+//     拒否する
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -320,7 +322,7 @@ describe("the watch's ops", () => {
           ok: false,
           error: {
             code: "invalid_args",
-            msg: `subagent / teammate の登録の owner は "session_proc" (default) だけにできる (指定: "${owner}")。"session_id" と "cwd" は main のセッションだけが使える`,
+            msg: `subagent / teammate の登録の owner に指定できるのは "session_proc" (default) だけ (指定値: "${owner}")。"session_id" と "cwd" はメインセッションだけが指定できる`,
           },
         });
       }

@@ -46,14 +46,15 @@
 // 文を監視から外して起床させる。送信が失敗した場合と、送信しても turn が開始しな
 // かった場合の再送となる。turn の間にある loop は、その turn.complete に任せる。
 //
-// loop が走っていない agent (待機中 teammate / 終了済み subagent) は追加を拒否する: 文は
-// ここで保持し、その agent の次の turn.start で足す (K15)。
+// loop が実行中でない agent (アイドル中の teammate / 終了済みの subagent) は追加を拒否する:
+// メッセージはここで保留し、その agent の次の turn.start で追加する (K15)。
 //
-// 居なくなった agent: その agent への起床メッセージに Claude Code が「transcript が無い」
-// (NO_AGENT_TEXT) と答えた時は、そのセッションにもうその agent が居ない (終わった subagent も
-// transcript から再開できる)。その時は agentGoneListeners に知らせ、文を足した側が自分の
-// 預けた文 (key で区別する) を dropHeldAppends で捨てられるようにする。key の無い文 (agy の
-// 応答) は捨てない。
+// セッションに存在しなくなった agent: その agent への起床メッセージの送信に Claude Code が
+// 「transcript が無い」(NO_AGENT_TEXT) と応答した時は、その agent はもうセッションに存在しない
+// (終了済みの subagent は transcript から再開できるため、この応答にはならない)。その時は
+// agentGoneListeners に通知し、メッセージを追加した側が、自分が保留させたメッセージ (key で
+// 区別する) を dropHeldAppends で破棄できるようにする。key の無いメッセージ (agy の応答) は
+// 破棄しない。
 //
 // 本体のセッションの id が変わった場合 (`/clear`、セッション内の `/resume`) は、module
 // が読み込み直されず状態が残るため、本体の監視と起床待ちを解除する (findings
@@ -104,22 +105,22 @@ export interface ConversationAppendState {
    * 識別で、送信の失敗はその送信の起床待ちのみを解除する。本体の起床待ちは、セッション
    * の id が変わった時にも解除する。 */
   wokenLoops: Map<string | undefined, symbol>;
-  /** 追加を拒否した agent への文 (agent id ごと)。その agent の次の turn.start で
-   * 順に足す (K15)。 */
+  /** 追加を拒否した agent へのメッセージ (agent id ごと)。その agent の次の turn.start で
+   * 順に追加する (K15)。 */
   heldAppends: Map<string, HeldAppend[]>;
-  /** 起床メッセージで、その agent がセッションに居ないと分かった時に呼ぶもの。 */
+  /** 起床メッセージの送信で、その agent がセッションに存在しないと判明した時に呼ぶ listener。 */
   agentGoneListeners: ((agentId: string) => void)[];
 }
 
-/** 走っていない agent のために預けた文。`key` は文を足した側の印 (dropHeldAppends で
- * その側の文だけを捨てる)。 */
+/** 実行中でない agent 宛てに保留したメッセージ。`key` はメッセージを追加した側の識別子
+ * (dropHeldAppends で、その側のメッセージだけを破棄する)。 */
 export interface HeldAppend {
   text: string;
   key?: string;
 }
 
 /** Claude Code が `$.session.send` の `{ agentId }` に、その id の agent がセッションに
- * 居ない (再開する transcript が無い) と答える時の文言 (findings
+ * 存在しない (再開する transcript が無い) 時に応答する文言 (findings
  * 2026-11-10-session-append-vs-send の 5)。 */
 export const NO_AGENT_TEXT = "No transcript found";
 
@@ -239,7 +240,7 @@ export async function appendHeldTexts(
   }
 }
 
-/** agent `agentId` のために預けた文のうち、`key` の文を捨てる。 */
+/** agent `agentId` 宛てに保留したメッセージのうち、`key` のものを破棄する。 */
 export function dropHeldAppends(
   state: ConversationAppendState,
   agentId: string,

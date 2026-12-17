@@ -28,8 +28,8 @@
 //     には、セッションの待機の登録を渡さない。2.46 以上の run が名乗ると、そちらへ渡す
 //   - 同じプロセスの module が 2.46 より前の版に読み込み直されても、前の run の登録をその run に
 //     渡さず (watch.start を書かない)、2.46 以上の run が名乗ると watch.start で渡す
-//   - subagent / teammate の登録 (agent_id) は、同じプロセスで 2.53 より前の版に読み込み直された
-//     run に渡さず、2.53 以上の run が名乗ると agent_id ごと watch.start で渡す
+//   - subagent / teammate の登録 (agent_id) は、同じプロセスで 2.53 より前の版にリロードされた
+//     run に渡さず、2.53 以上の run が module_hello を送ると agent_id を含めて watch.start で渡す
 //   - extends.after が 1 以上で debounce.wait が 0 の登録は、2.49 より前の run には (他のプロセスでも
 //     同じプロセスの読み込み直しでも) 渡さず、2.49 以上の run が名乗ると渡す
 import { describe, expect, test } from "bun:test";

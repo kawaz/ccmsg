@@ -6354,7 +6354,7 @@ describe("the note on a process left in another login", () => {
     await settle();
   };
 
-  // 何を保証するか: kawaz の文をそのまま (tool 名は agent が呼ぶ名前で) 足す。
+  // 何を保証するか: kawaz の文面をそのまま (tool 名は agent が呼び出す名前で) 追加する。
   test("says what kawaz wrote, with the session tool as the agent calls it", () => {
     expect(LOGIN_NOTE).toBe(
       "現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。",
@@ -6362,9 +6362,9 @@ describe("the note on a process left in another login", () => {
   });
 
   // 何を保証するか: セッションだけが別のログインにあり、daemon が現在のログインに
-  // ある時、最初のプロンプトがその横 (context) に運ぶ。会話の行としては足さない
-  // (プロンプトが拒まれた時に行だけが残るため)。同じ現在のログインの間は、続く
-  // プロンプト・turn の開始では足さない。
+  // ある時、最初のプロンプトの context に入れて渡す。会話の行としては追加しない
+  // (プロンプトが drop された時に行だけが残るため)。同じ現在のログインの間は、続く
+  // プロンプト・turn の開始では追加しない。
   test("rides the first prompt while the session alone is in another login, once", async () => {
     const { fake } = await started(LEFT);
     let carried: unknown;
@@ -6389,8 +6389,8 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 拒まれたプロンプト (下の hook が drop した) はターンを始めない
-  // ので、案内を会話に残さず、印も付けない。次に入るプロンプトが案内を運ぶ。
+  // 何を保証するか: drop されたプロンプト (下位の hook が drop した) はターンを始めない
+  // ので、メッセージを会話に残さず、フラグも立てない。次に入るプロンプトがメッセージを含む。
   test("a dropped prompt leaves no note and no mark", async () => {
     const { fake } = await started(LEFT);
     expect(
@@ -6401,8 +6401,8 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 拒まれた teammate の配達 (行が deny で会話に入らない) には
-  // 足さず、印も付けない。次に入った配達の後に足す。
+  // 何を保証するか: 拒否された teammate の配送 (行が deny で会話に入らない) には
+  // 追加せず、フラグも立てない。次に入った配送の後に追加する。
   test("a refused teammate's delivery gets no note and leaves no mark", async () => {
     const { fake } = await started(LEFT);
     const row = {
@@ -6424,7 +6424,7 @@ describe("the note on a process left in another login", () => {
   });
 
   // 何を保証するか: 「現在のログインに対して 1 度だけ」。現在のログインが A → B → A
-  // と戻っても、A にはもう足さない (足したログインをすべて覚える)。
+  // と戻っても、A にはもう追加しない (追加したログインをすべて記録する)。
   test("a login it was said for is not told again when it is the current one again", async () => {
     const { fake, told } = await started(LEFT);
     await prompt(fake, "one");
@@ -6443,9 +6443,9 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE, LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 足さない場合。セッションが現在のログインにある、daemon も
+  // 何を保証するか: 追加しない場合。セッションが現在のログインにある、daemon も
   // 別のログインにある (再起動しても同じログインで起動する)、現在のログインが
-  // 無い・分からない、セッションのログインが分からない、ログインを言わない daemon。
+  // 無い・不明、セッションのログインが不明、ログインを返さない daemon。
   test("is not said unless the session alone is in another login, all of them known", async () => {
     const cases: JsonObject[] = [
       { session_login: NOW, login: NOW, current_login: NOW },
@@ -6464,8 +6464,8 @@ describe("the note on a process left in another login", () => {
     }
   });
 
-  // 何を保証するか: daemon が別のログインにある間は足さず、daemon が現在の
-  // ログインで起動し直して名乗り直した後の最初の turn で足す。
+  // 何を保証するか: daemon が別のログインにある間は追加せず、daemon が現在の
+  // ログインで再起動し、再接続後の module_hello が成功した後の最初の turn で追加する。
   test("waits for the daemon to be the current login's, and goes in at the turn after", async () => {
     const { fake, told } = await started({ session_login: OLD, login: OLD, current_login: NOW });
     await prompt(fake, "one");
@@ -6477,8 +6477,8 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: turn の途中で daemon が値を言い直した時 (名乗り直しの応答、
-  // 現在のログインの push) は、turn の終わりを待たずにその場で足す。
+  // 何を保証するか: turn の途中で daemon が値を再送した時 (再接続後の module_hello
+  // の応答、現在のログインの push) は、turn の終了を待たずにその時点で追加する。
   test("goes in mid-turn as soon as the daemon tells the logins anew", async () => {
     const { fake, told } = await started({ session_login: OLD, login: OLD, current_login: NOW });
     await prompt(fake, "one");
@@ -6496,9 +6496,9 @@ describe("the note on a process left in another login", () => {
     expect(notes(late.fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: main が turn の間に無い時は、値が変わっても足さない (足した
-  // 行は次の turn を待つが、その前に再起動されると古い文が残る)。次の turn の
-  // 開始で足す。
+  // 何を保証するか: main が turn 中でない時は、値が変わっても追加しない (追加した
+  // 行は次の turn を待つが、その前に再起動されると古いメッセージが残る)。次の turn の
+  // 開始時に追加する。
   test("between turns the note waits for the next turn", async () => {
     const { fake } = await started({ session_login: OLD, login: NOW });
     await prompt(fake, "one");
@@ -6510,9 +6510,9 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 印は現在のログインごと。足した後に現在のログインがさらに
-  // 変わり、daemon もそのログインで起動し直したら、もう 1 度足す。現在のログイン
-  // が分からなくなった間は足さず、印は残る。
+  // 何を保証するか: フラグは現在のログインごと。追加した後に現在のログインがさらに
+  // 変わり、daemon もそのログインで再起動したら、もう 1 度追加する。現在のログイン
+  // が不明になった間は追加せず、フラグは残る。
   test("goes in again for a login that becomes the current one after", async () => {
     const { fake, told } = await started(LEFT);
     await prompt(fake, "one");
@@ -6528,8 +6528,9 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE, LOGIN_NOTE]);
   });
 
-  // 何を保証するか: pipe が名乗られていない間 (daemon の入れ替えの最中) の turn
-  // は、前の pipe の値で判定せず、印も付けない。名乗り直した後の turn で足す。
+  // 何を保証するか: pipe の module_hello が成功していない間 (daemon の切り替えの最中)
+  // の turn は、前の pipe の値で判定せず、フラグも立てない。再接続後の module_hello が
+  // 成功した後の turn で追加する。
   test("a turn while no pipe is named decides nothing, and the next one does", async () => {
     const { fake } = await started(LEFT);
     fake.pipes?.opened.at(-1)?.exit(1);
@@ -6546,8 +6547,8 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: teammate の配達はプロンプトを経ずに main の turn を始める。
-  // 行が会話に入った後に足す。
+  // 何を保証するか: teammate の配送はプロンプトを経ずに main の turn を始める。
+  // 行が会話に入った後に追加する。
   test("a teammate's delivery to main gets it once the row is in", async () => {
     const { fake } = await started(LEFT);
     let atNext = -1;
@@ -6576,7 +6577,7 @@ describe("the note on a process left in another login", () => {
   });
 
   // 何を保証するか: main の会話だけ。subagent / teammate の turn の開始、その
-  // turn の間の値の変化、その会話の行では足さない。
+  // turn 中の値の変化、その会話の行では追加しない。
   test("an agent's turn and an agent's rows get nothing", async () => {
     const { fake } = await started({ session_login: OLD, login: NOW });
     const agent = "at1-fb91eca8f7775f8a";
@@ -6591,8 +6592,8 @@ describe("the note on a process left in another login", () => {
   });
 
   // 何を保証するか: slash command の送信では判定しない (built-in は turn を
-  // 始めないことがあり、/clear は終える会話に文を残す)。command が turn を
-  // 始めれば、その turn.start で足す。
+  // 始めないことがあり、/clear は終了する会話にメッセージを残す)。command が turn を
+  // 始めれば、その turn.start で追加する。
   test("a slash command's submission is passed over, and its turn decides", async () => {
     const { fake } = await started(LEFT);
     await fire(
@@ -6606,16 +6607,16 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 先に分かっていた main の turn の開始 (prompt.submit も配達の
-  // 行も経ない turn) でも足す。
+  // 何を保証するか: 先に分かっていた main の turn の開始 (prompt.submit も配送の
+  // 行も経ない turn) でも追加する。
   test("a main turn that starts with no prompt gets it at its start", async () => {
     const { fake } = await started(LEFT);
     await turnStart(fake);
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: 行として足せなかった時 (append の失敗、上の plugin の拒否)
-  // は印を戻し、次の判定で足す。
+  // 何を保証するか: 行として追加できなかった時 (append の失敗、上位の plugin の拒否)
+  // はフラグを取り消し、次の判定で追加する。
   test("a row that does not go in is logged and tried again at the next decision", async () => {
     const { fake } = await started(LEFT);
     const session = fake.$.session;
@@ -6635,8 +6636,8 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: プロンプトの submit が失敗した (next が throw した) 時は印を
-  // 戻し、失敗はそのまま engine に返す (hook の .catch が受ける)。
+  // 何を保証するか: プロンプトの submit が失敗した (next が throw した) 時はフラグを
+  // 取り消し、失敗はそのまま engine に返す (hook の .catch が受け取る)。
   test("a submit that throws takes the mark back", async () => {
     const { fake } = await started(LEFT);
     await prompt(fake, "first");
@@ -6654,7 +6655,7 @@ describe("the note on a process left in another login", () => {
     expect(notes(fake)).toEqual([LOGIN_NOTE]);
   });
 
-  // 何を保証するか: composer の無いセッション (-p) には足さない。
+  // 何を保証するか: composer の無いセッション (-p) には追加しない。
   test("a session with no composer (-p) gets none", async () => {
     const fake = fakeEngine({ logins: () => LEFT });
     registerOn(fake);

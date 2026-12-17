@@ -11,8 +11,9 @@
 //   - 通知は登録ごとの項目にし (名前は一覧に登録がある間はその description、無ければ id)、最後の通知の種類・時刻・件数と終わりの
 //     理由を示し、折りたたみの中に文を出す。切り詰めた文にはその旨を添える
 //   - 登録も通知も無ければ section ごと出さない
-//   - subagent / teammate の登録 (agent_id) の行は、セッションの agent の木にある名前 (無ければ id) を
-//     `agent <名前>` で 1 行に加え、停止の確認はその agent の会話に足されることを言う
+//   - subagent / teammate の登録 (agent_id) の行は、セッションの agent tree にある名前 (無ければ id) を
+//     `agent <名前>` として 1 行の表示に加え、停止の確認メッセージでは、その agent の会話に追加される
+//     ことを伝える
 //   - Status タブは session_status の snapshot の watches と watch_notices をこの section に渡し、
 //     セッション情報の後に置く
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";

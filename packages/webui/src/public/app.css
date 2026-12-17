@@ -3253,7 +3253,7 @@ a.composer-attachment-label:hover {
 }
 
 /* TL ツールバー左端のバッジ群。ボタン行の中央に揃え、間隔は --space-8 にする
- * (選択中の面が左右に 4px ずつはみ出すので、隣の絵文字との間に地が残る幅)。 */
+ * (選択中のハイライトが左右に 4px ずつはみ出すため、隣の絵文字との間に隙間が残る幅)。 */
 .tl-toolbar-badges {
   align-self: center;
   gap: var(--space-8);
@@ -4814,8 +4814,8 @@ button.session-tab {
   margin-left: auto;
 }
 
-/* ⤒ ⤓ は記号 1 字なので、文字のボタンの横の余白を持たせず、ツールバーの
- * ボタンの高さ (1 行 + 上下の余白 + 枠) と同じ幅の正方形にする。 */
+/* ⤒ ⤓ は 1 文字の記号なので、テキストのボタンのような左右の padding を持たせず、
+ * ツールバーのボタンの高さ (1 行 + 上下の padding + border) と同じ幅の正方形にする。 */
 .tl-toolbar-end button {
   box-sizing: border-box;
   inline-size: calc(1lh + 2 * var(--space-4) + 2px);

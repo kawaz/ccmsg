@@ -78,7 +78,7 @@ export function watchSummary(watch: WatchStatus, sid: string, tree?: AgentTreeGr
 export function watchStopConfirm(watch: WatchStatus): string {
   const to =
     watch.agent_id === undefined ? "実行しているセッションの会話" : "登録した agent の会話";
-  return `登録「${watch.description}」を止めますか? ${to}に、止めたこと (reason "user_abort") が足されます。`;
+  return `登録「${watch.description}」を停止しますか? ${to}に、停止したこと (reason "user_abort") が追加されます。`;
 }
 
 /** What the stop came to, said under the list, or null when it went (the
