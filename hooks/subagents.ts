@@ -12,6 +12,7 @@ import {
   type AgentSendResult,
   type SessionFactsSubagent,
 } from "@ccmsg/protocol/sidecar";
+import { NO_AGENT_TEXT } from "./conversation-append.ts";
 import type { Engine } from "./engine.ts";
 import { type FactsHost, sendFacts } from "./facts.ts";
 import { isBtwFork, isListedBtwFork, type ForkState } from "./fork-ask.ts";
@@ -110,10 +111,6 @@ export async function appendToAgent($: Engine, args: AgentAppendArgs): Promise<A
   }
 }
 
-/** What Claude Code says when the id names no agent of the session: no
- * transcript to resume one from. */
-const NO_AGENT = "No transcript found";
-
 /** agent.send: send what the session `from` sent to the agent `agentId`
  * with `$.session.send`, which reaches it whether it runs, waits or has
  * ended (DR-0039 §3). */
@@ -123,7 +120,7 @@ export async function sendToAgent($: Engine, args: AgentSendArgs): Promise<Agent
     $.ui.log(`ccmsg: agent.send to ${agentId} not delivered: ${message}`, { to: "debug" });
     return {
       outcome: "not_delivered",
-      reason: message.includes(NO_AGENT) ? "no_agent" : "refused",
+      reason: message.includes(NO_AGENT_TEXT) ? "no_agent" : "refused",
       message,
     };
   };

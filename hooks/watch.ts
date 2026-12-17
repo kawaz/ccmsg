@@ -47,7 +47,12 @@ import {
   watchStatusOf,
 } from "@ccmsg/protocol/watch";
 import { type WatchChildRequest, WatchChildEventLineSchema } from "@ccmsg/protocol/watch-child";
-import { type AppendHost, appendToConversation, type WakeTo } from "./conversation-append.ts";
+import {
+  type AppendHost,
+  appendToConversation,
+  dropHeldAppends,
+  type WakeTo,
+} from "./conversation-append.ts";
 import type { Engine } from "./engine.ts";
 import { type ForkState, isBtwFork } from "./fork-ask.ts";
 import { lineSplitter, type PipeOpOutcome, pipeOp } from "./module-pipe.ts";
@@ -83,8 +88,14 @@ export interface WatchToolState {
      * registered it, the tool's result says it ended, so the daemon's
      * watch.stop adds nothing for it (W16). */
     ownAborts: Map<string, string | undefined>;
+    /** The ends a watch.stop told while the registering conversation's own
+     * `abort` of it was out, by id: the end is added once that abort did
+     * not go through (another stop came first), and dropped once it did. */
+    heldEnds: Map<string, { to: WakeTo; reason: SidecarArgs<"watch.stop">["reason"] }>;
     /** Whether the report at each name is hooked on the pipe. */
     listening: boolean;
+    /** Whether the end of the registrations of an agent gone is hooked. */
+    listeningGone: boolean;
   };
 }
 
@@ -95,7 +106,9 @@ export function newWatchToolState(): WatchToolState {
       children: [],
       endedUntold: [],
       ownAborts: new Map(),
+      heldEnds: new Map(),
       listening: false,
+      listeningGone: false,
     },
   };
 }
@@ -244,6 +257,12 @@ export function noticeFileName(id: string, now: number): string {
   return `${id}-${stamp}-${hex}.jsonl`;
 }
 
+/** What marks the texts of the registration `id` kept for an agent whose
+ * loop does not run (conversation-append.ts), so they alone are dropped. */
+function heldKey(id: string): string {
+  return `watch:${id}`;
+}
+
 /** The conversation `record`'s texts go to: the agent's that registered it,
  * or the main one (§14, §16). */
 async function conversationOf($: Engine, state: WatchHost, record: WatchRecord): Promise<WakeTo> {
@@ -280,8 +299,12 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       void toChild($, state, { op: "sent", id, group });
     },
     notify: async (text) => {
-      const to = await conversationOf($, state, recordOf());
-      const appended = await appendToConversation($, state, to, text, { wake: true });
+      const record = recordOf();
+      const to = await conversationOf($, state, record);
+      const appended = await appendToConversation($, state, to, text, {
+        wake: true,
+        key: heldKey(record.id),
+      });
       return appended.outcome === "appended";
     },
     writeNotice: async (content) => {
@@ -296,8 +319,9 @@ function judgeHost($: Engine, state: WatchHost, recordOf: () => WatchRecord): Ju
       }
     },
     note: async (text) => {
-      const to = await conversationOf($, state, recordOf());
-      await appendToConversation($, state, to, text, { wake: false });
+      const record = recordOf();
+      const to = await conversationOf($, state, record);
+      await appendToConversation($, state, to, text, { wake: false, key: heldKey(record.id) });
     },
     report: (record) => {
       void reportWatches($, state, [record], []);
@@ -319,8 +343,28 @@ function runRecord($: Engine, state: WatchHost, record: WatchRecord, now: number
   judge = new WatchJudge(record, host);
   state.watch.judges.set(record.id, judge);
   listenForNames($, state);
+  listenForGoneAgents(state);
   judge.begin(now);
   return judge;
+}
+
+/** Once an agent's wake says the session has no more of it (§14): each
+ * registration of it ends, without a text (there is no conversation for
+ * one), and the texts of it kept for the agent are dropped. A notice could
+ * reach it no more, and every one would be kept. */
+function listenForGoneAgents(state: WatchHost): void {
+  if (state.watch.listeningGone) return;
+  state.watch.listeningGone = true;
+  state.agentGoneListeners.push((agentId) => {
+    // A judge ended is deleted from the map as it is iterated, which a Map
+    // allows.
+    for (const judge of state.watch.judges.values()) {
+      const { id, agent_id } = judge.record;
+      if (agent_id !== agentId) continue;
+      judge.abort("agent_gone");
+      dropHeldAppends(state, agentId, heldKey(id));
+    }
+  });
 }
 
 // --- reports to the daemon -----------------------------------------------------------
@@ -390,7 +434,8 @@ export async function startWatch(
  * stop the registration `id`. Its end is added to the conversation that
  * registered it unless that conversation's own `abort` stopped it, whose
  * result says so (W16), or it moved to another session of its cwd (§8),
- * where it goes on. */
+ * where it goes on. While that conversation's own abort is out, the end is
+ * held until the abort's answer tells whose stop it was. */
 export async function stopWatch(
   $: Engine,
   state: WatchHost,
@@ -399,16 +444,17 @@ export async function stopWatch(
   const judge = state.watch.judges.get(args.id);
   if (judge === undefined) return { outcome: "not_running" };
   const { record } = judge;
-  const aborts = state.watch.ownAborts;
-  const told =
-    args.reason === "moved" || (aborts.has(args.id) && aborts.get(args.id) === record.agent_id);
   judge.abort(args.reason);
-  if (!told) {
-    const to = await conversationOf($, state, record);
-    await appendToConversation($, state, to, watchEndText(args.id, args.reason), {
-      wake: false,
-    });
+  if (args.reason === "moved") return { outcome: "stopped" };
+  const to = await conversationOf($, state, record);
+  const aborts = state.watch.ownAborts;
+  // The registering conversation's own abort is out: whose stop this is is
+  // known by its answer (an abort refused, another stop came first).
+  if (aborts.has(args.id) && aborts.get(args.id) === record.agent_id) {
+    state.watch.heldEnds.set(args.id, { to, reason: args.reason });
+    return { outcome: "stopped" };
   }
+  await appendToConversation($, state, to, watchEndText(args.id, args.reason), { wake: false });
   return { outcome: "stopped" };
 }
 
@@ -461,6 +507,23 @@ function notAnswered(asked: Exclude<PipeOpOutcome, { kind: "answered" }>): strin
 function refusalOf(text: string): string | undefined {
   const refusal = parseWith(RefusalTextSchema, text);
   return refusal.ok ? refusal.value.error.msg : undefined;
+}
+
+/** Take back the registration `id` a daemon from before the agent's
+ * registrations took as the main conversation's, and say so. When it is
+ * not known to be taken back, the id is said, for the agent to find it with
+ * `status` and stop it with `abort`. */
+async function takeBack($: Engine, state: WatchHost, id: string): Promise<string> {
+  const head = "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+  const asked = await pipeOp($, state, { op: "watch_abort", id });
+  if (asked.kind === "answered" && parseWith(WatchAbortResponseTextSchema, asked.text).ok) {
+    return `${head}ので、登録しなかった。${UPDATE_DAEMON}`;
+  }
+  const why =
+    asked.kind === "answered"
+      ? (refusalOf(asked.text) ?? `答えが読めない: ${asked.text.slice(0, 200)}`)
+      : notAnswered(asked);
+  return `${head}。登録 ${id} を取り消せたか確かめられなかったので、daemon に残っているかもしれない (${why})。status で確かめ、残っていれば { "op": "abort", "id": "${id}" } で止める。${UPDATE_DAEMON}`;
 }
 
 /** Whether the agent `agentId` is a btw's fork, which ends once it answers
@@ -521,8 +584,7 @@ export async function watchTool<E>($: Engine, state: WatchHost & ForkState, e: E
       if (answered.value.agent_id !== agentId) {
         // A daemon from before the agent's registrations dropped `agent_id`
         // and registered it as the main conversation's: it is taken back.
-        void pipeOp($, state, { op: "watch_abort", id });
-        return `ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった。${UPDATE_DAEMON}`;
+        return takeBack($, state, id);
       }
       runRecord(
         $,
@@ -546,6 +608,7 @@ export async function watchTool<E>($: Engine, state: WatchHost & ForkState, e: E
     case "abort": {
       const { id } = value;
       state.watch.ownAborts.set(id, agentId);
+      let isStopped = false;
       try {
         const asked = await pipeOp($, state, { op: "watch_abort", id });
         if (asked.kind !== "answered") return notAnswered(asked);
@@ -553,11 +616,20 @@ export async function watchTool<E>($: Engine, state: WatchHost & ForkState, e: E
           const why = refusalOf(asked.text);
           return why !== undefined ? `止めなかった: ${why}` : "ccmsg が停止の結果を返さなかった";
         }
+        isStopped = true;
         // Stopped here too, should the daemon's watch.stop not have come.
         await stopWatch($, state, { id, reason: "abort" });
         return watchEndText(id, "abort");
       } finally {
         state.watch.ownAborts.delete(id);
+        const held = state.watch.heldEnds.get(id);
+        state.watch.heldEnds.delete(id);
+        // This abort did not stop it: the stop that did says its end.
+        if (!isStopped && held !== undefined) {
+          await appendToConversation($, state, held.to, watchEndText(id, held.reason), {
+            wake: false,
+          });
+        }
       }
     }
     case "status": {

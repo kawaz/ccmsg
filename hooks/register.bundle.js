@@ -1903,6 +1903,7 @@ var WatchEndReasonSchema = picklist([
   "succeeded",
   "done",
   "failed",
+  "agent_gone",
   "moved"
 ]);
 var WatchStopReasonSchema = picklist(["abort", "user_abort", "moved"]);
@@ -3230,14 +3231,13 @@ async function appendToAgent($, args) {
     };
   }
 }
-var NO_AGENT = "No transcript found";
 async function sendToAgent($, args) {
   const { agentId } = args;
   const notDelivered = (message) => {
     $.ui.log(`ccmsg: agent.send to ${agentId} not delivered: ${message}`, { to: "debug" });
     return {
       outcome: "not_delivered",
-      reason: message.includes(NO_AGENT) ? "no_agent" : "refused",
+      reason: message.includes(NO_AGENT_TEXT) ? "no_agent" : "refused",
       message
     };
   };
@@ -3952,7 +3952,9 @@ function newWatchToolState() {
       children: [],
       endedUntold: [],
       ownAborts: new Map,
-      listening: false
+      heldEnds: new Map,
+      listening: false,
+      listeningGone: false
     }
   };
 }
@@ -4070,6 +4072,9 @@ function noticeFileName(id, now) {
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
   return `${id}-${stamp}-${hex}.jsonl`;
 }
+function heldKey(id) {
+  return `watch:${id}`;
+}
 async function conversationOf($, state, record) {
   const sid = state.sid ?? await $.session.id();
   return record.agent_id !== undefined ? { sid, agentId: record.agent_id } : { sid };
@@ -4101,8 +4106,12 @@ function judgeHost($, state, recordOf) {
       toChild($, state, { op: "sent", id, group });
     },
     notify: async (text) => {
-      const to = await conversationOf($, state, recordOf());
-      const appended = await appendToConversation($, state, to, text, { wake: true });
+      const record = recordOf();
+      const to = await conversationOf($, state, record);
+      const appended = await appendToConversation($, state, to, text, {
+        wake: true,
+        key: heldKey(record.id)
+      });
       return appended.outcome === "appended";
     },
     writeNotice: async (content) => {
@@ -4117,8 +4126,9 @@ function judgeHost($, state, recordOf) {
       }
     },
     note: async (text) => {
-      const to = await conversationOf($, state, recordOf());
-      await appendToConversation($, state, to, text, { wake: false });
+      const record = recordOf();
+      const to = await conversationOf($, state, record);
+      await appendToConversation($, state, to, text, { wake: false, key: heldKey(record.id) });
     },
     report: (record) => {
       reportWatches($, state, [record], []);
@@ -4138,8 +4148,23 @@ function runRecord($, state, record, now) {
   judge = new WatchJudge(record, host);
   state.watch.judges.set(record.id, judge);
   listenForNames($, state);
+  listenForGoneAgents(state);
   judge.begin(now);
   return judge;
+}
+function listenForGoneAgents(state) {
+  if (state.watch.listeningGone)
+    return;
+  state.watch.listeningGone = true;
+  state.agentGoneListeners.push((agentId) => {
+    for (const judge of state.watch.judges.values()) {
+      const { id, agent_id } = judge.record;
+      if (agent_id !== agentId)
+        continue;
+      judge.abort("agent_gone");
+      dropHeldAppends(state, agentId, heldKey(id));
+    }
+  });
 }
 var WatchReportResponseTextSchema = jsonText(WatchReportResponseSchema);
 async function reportWatches($, state, running, ended) {
@@ -4186,15 +4211,16 @@ async function stopWatch($, state, args) {
   if (judge === undefined)
     return { outcome: "not_running" };
   const { record } = judge;
-  const aborts = state.watch.ownAborts;
-  const told = args.reason === "moved" || aborts.has(args.id) && aborts.get(args.id) === record.agent_id;
   judge.abort(args.reason);
-  if (!told) {
-    const to = await conversationOf($, state, record);
-    await appendToConversation($, state, to, watchEndText(args.id, args.reason), {
-      wake: false
-    });
+  if (args.reason === "moved")
+    return { outcome: "stopped" };
+  const to = await conversationOf($, state, record);
+  const aborts = state.watch.ownAborts;
+  if (aborts.has(args.id) && aborts.get(args.id) === record.agent_id) {
+    state.watch.heldEnds.set(args.id, { to, reason: args.reason });
+    return { outcome: "stopped" };
   }
+  await appendToConversation($, state, to, watchEndText(args.id, args.reason), { wake: false });
   return { outcome: "stopped" };
 }
 async function noteWatch($, state, sid, args) {
@@ -4224,6 +4250,15 @@ function notAnswered(asked) {
 function refusalOf(text) {
   const refusal = parseWith(RefusalTextSchema, text);
   return refusal.ok ? refusal.value.error.msg : undefined;
+}
+async function takeBack($, state, id) {
+  const head = "ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない";
+  const asked = await pipeOp($, state, { op: "watch_abort", id });
+  if (asked.kind === "answered" && parseWith(WatchAbortResponseTextSchema, asked.text).ok) {
+    return `${head}ので、登録しなかった。${UPDATE_DAEMON}`;
+  }
+  const why = asked.kind === "answered" ? refusalOf(asked.text) ?? `答えが読めない: ${asked.text.slice(0, 200)}` : notAnswered(asked);
+  return `${head}。登録 ${id} を取り消せたか確かめられなかったので、daemon に残っているかもしれない (${why})。status で確かめ、残っていれば { "op": "abort", "id": "${id}" } で止める。${UPDATE_DAEMON}`;
 }
 async function isFork($, state, agentId) {
   try {
@@ -4271,8 +4306,7 @@ async function watchTool($, state, e) {
       }
       const { id, dir, registered_at } = answered.value;
       if (answered.value.agent_id !== agentId) {
-        pipeOp($, state, { op: "watch_abort", id });
-        return `ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えないので、登録しなかった。${UPDATE_DAEMON}`;
+        return takeBack($, state, id);
       }
       runRecord($, state, {
         id,
@@ -4291,6 +4325,7 @@ async function watchTool($, state, e) {
     case "abort": {
       const { id } = value;
       state.watch.ownAborts.set(id, agentId);
+      let isStopped = false;
       try {
         const asked = await pipeOp($, state, { op: "watch_abort", id });
         if (asked.kind !== "answered")
@@ -4299,10 +4334,18 @@ async function watchTool($, state, e) {
           const why = refusalOf(asked.text);
           return why !== undefined ? `止めなかった: ${why}` : "ccmsg が停止の結果を返さなかった";
         }
+        isStopped = true;
         await stopWatch($, state, { id, reason: "abort" });
         return watchEndText(id, "abort");
       } finally {
         state.watch.ownAborts.delete(id);
+        const held = state.watch.heldEnds.get(id);
+        state.watch.heldEnds.delete(id);
+        if (!isStopped && held !== undefined) {
+          await appendToConversation($, state, held.to, watchEndText(id, held.reason), {
+            wake: false
+          });
+        }
       }
     }
     case "status": {
@@ -4947,12 +4990,14 @@ async function nameRun($, state, open, sid, attempt) {
 }
 
 var WAKE_DEADLINE_MS = 5 * 60000;
+var NO_AGENT_TEXT = "No transcript found";
 function newConversationAppendState() {
   return {
     unreadAppends: [],
     agentLoopTurns: new Map,
     wokenLoops: new Map,
-    heldAppends: new Map
+    heldAppends: new Map,
+    agentGoneListeners: []
   };
 }
 var LoopInputSchema = looseObject({ agentId: optional(string()) });
@@ -4986,7 +5031,8 @@ async function appendToConversation($, state, to, text, options) {
     const why = errorText(e);
     if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
       const held = state.heldAppends.get(agentId) ?? [];
-      state.heldAppends.set(agentId, [...held, text]);
+      held.push(options.key !== undefined ? { text, key: options.key } : { text });
+      state.heldAppends.set(agentId, held);
       if (options.wake)
         textHeld($, state, { sid: to.sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
@@ -5009,7 +5055,7 @@ async function appendHeldTexts($, state, input) {
   if (held === undefined)
     return;
   state.heldAppends.delete(agentId);
-  for (const text of held) {
+  for (const { text } of held) {
     try {
       await $.session.append({
         message: { type: "user", content: [{ type: "text", text }] },
@@ -5021,6 +5067,16 @@ async function appendHeldTexts($, state, input) {
       });
     }
   }
+}
+function dropHeldAppends(state, agentId, key) {
+  const held = state.heldAppends.get(agentId);
+  if (held === undefined)
+    return;
+  const left = held.filter((h) => h.key !== key);
+  if (left.length > 0)
+    state.heldAppends.set(agentId, left);
+  else
+    state.heldAppends.delete(agentId);
 }
 function textAppended($, state, to) {
   const isBetweenTurns = to.agentId === undefined ? state.mainTurnId === undefined : state.agentLoopTurns.get(to.agentId) === false;
@@ -5159,6 +5215,10 @@ async function wakeLoop($, state, to) {
       $.ui.log(`ccmsg: wake of ${to.agentId} not delivered: ${sent.reason}`, {
         to: "debug"
       });
+      if (sent.reason.includes(NO_AGENT_TEXT)) {
+        for (const listener of state.agentGoneListeners)
+          listener(to.agentId);
+      }
     } catch (e) {
       $.ui.log(`ccmsg: wake of ${to.agentId} not delivered: ${errorText(e)}`, {
         to: "debug"

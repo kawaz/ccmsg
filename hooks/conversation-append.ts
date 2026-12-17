@@ -49,6 +49,12 @@
 // loop が走っていない agent (待機中 teammate / 終了済み subagent) は追加を拒否する: 文は
 // ここで保持し、その agent の次の turn.start で足す (K15)。
 //
+// 居なくなった agent: その agent への起床メッセージに Claude Code が「transcript が無い」
+// (NO_AGENT_TEXT) と答えた時は、そのセッションにもうその agent が居ない (終わった subagent も
+// transcript から再開できる)。その時は agentGoneListeners に知らせ、文を足した側が自分の
+// 預けた文 (key で区別する) を dropHeldAppends で捨てられるようにする。key の無い文 (agy の
+// 応答) は捨てない。
+//
 // 本体のセッションの id が変わった場合 (`/clear`、セッション内の `/resume`) は、module
 // が読み込み直されず状態が残るため、本体の監視と起床待ちを解除する (findings
 // 2026-10-15-mods-event-matrix-startup-resume-clear-compact)。文は module の 1 回の
@@ -100,8 +106,22 @@ export interface ConversationAppendState {
   wokenLoops: Map<string | undefined, symbol>;
   /** 追加を拒否した agent への文 (agent id ごと)。その agent の次の turn.start で
    * 順に足す (K15)。 */
-  heldAppends: Map<string, string[]>;
+  heldAppends: Map<string, HeldAppend[]>;
+  /** 起床メッセージで、その agent がセッションに居ないと分かった時に呼ぶもの。 */
+  agentGoneListeners: ((agentId: string) => void)[];
 }
+
+/** 走っていない agent のために預けた文。`key` は文を足した側の印 (dropHeldAppends で
+ * その側の文だけを捨てる)。 */
+export interface HeldAppend {
+  text: string;
+  key?: string;
+}
+
+/** Claude Code が `$.session.send` の `{ agentId }` に、その id の agent がセッションに
+ * 居ない (再開する transcript が無い) と答える時の文言 (findings
+ * 2026-11-10-session-append-vs-send の 5)。 */
+export const NO_AGENT_TEXT = "No transcript found";
 
 export function newConversationAppendState(): ConversationAppendState {
   return {
@@ -109,6 +129,7 @@ export function newConversationAppendState(): ConversationAppendState {
     agentLoopTurns: new Map(),
     wokenLoops: new Map(),
     heldAppends: new Map(),
+    agentGoneListeners: [],
   };
 }
 
@@ -157,7 +178,7 @@ export async function appendToConversation(
   state: AppendHost,
   to: WakeTo,
   text: string,
-  options: { wake: boolean },
+  options: { wake: boolean; key?: string },
 ): Promise<NoticeAppendResult> {
   const { agentId } = to;
   try {
@@ -177,7 +198,8 @@ export async function appendToConversation(
     const why = errorText(e);
     if (agentId !== undefined && why.includes(NO_RUNNING_LOOP)) {
       const held = state.heldAppends.get(agentId) ?? [];
-      state.heldAppends.set(agentId, [...held, text]);
+      held.push(options.key !== undefined ? { text, key: options.key } : { text });
+      state.heldAppends.set(agentId, held);
       if (options.wake) textHeld($, state, { sid: to.sid, agentId });
       return { outcome: "not_delivered", reason: "not_running" };
     }
@@ -203,7 +225,7 @@ export async function appendHeldTexts(
   const held = state.heldAppends.get(agentId);
   if (held === undefined) return;
   state.heldAppends.delete(agentId);
-  for (const text of held) {
+  for (const { text } of held) {
     try {
       await $.session.append({
         message: { type: "user", content: [{ type: "text", text }] },
@@ -215,6 +237,19 @@ export async function appendHeldTexts(
       });
     }
   }
+}
+
+/** agent `agentId` のために預けた文のうち、`key` の文を捨てる。 */
+export function dropHeldAppends(
+  state: ConversationAppendState,
+  agentId: string,
+  key: string,
+): void {
+  const held = state.heldAppends.get(agentId);
+  if (held === undefined) return;
+  const left = held.filter((h) => h.key !== key);
+  if (left.length > 0) state.heldAppends.set(agentId, left);
+  else state.heldAppends.delete(agentId);
 }
 
 /** 文を loop `to` に追加した: turn の間に無い loop は起床させ、turn の間にある loop は
@@ -426,7 +461,11 @@ async function sendWake(
  * 名乗り直しの時に再度リクエストする。agent は `$.session.send` で送信し、待機中の
  * teammate は起床し、終了済みの subagent は resume する。送信したかを返す。reject
  * しない: 送信できなかった場合は記録する。 */
-async function wakeLoop($: Engine, state: PipeState, to: WakeTo): Promise<boolean> {
+async function wakeLoop(
+  $: Engine,
+  state: PipeState & ConversationAppendState,
+  to: WakeTo,
+): Promise<boolean> {
   if (to.agentId !== undefined) {
     try {
       const sent = await $.session.send({ to: { agentId: to.agentId }, text: EMPTY_WAKE_TEXT });
@@ -434,6 +473,9 @@ async function wakeLoop($: Engine, state: PipeState, to: WakeTo): Promise<boolea
       $.ui.log(`ccmsg: wake of ${to.agentId} not delivered: ${sent.reason}`, {
         to: "debug",
       });
+      if (sent.reason.includes(NO_AGENT_TEXT)) {
+        for (const listener of state.agentGoneListeners) listener(to.agentId);
+      }
     } catch (e) {
       $.ui.log(`ccmsg: wake of ${to.agentId} not delivered: ${errorText(e)}`, {
         to: "debug",

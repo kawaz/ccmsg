@@ -9,9 +9,14 @@
 //   - subagent / teammate の owner が "session_id" / "cwd" の登録と、btw の横道の run は、daemon に
 //     頼まずに断る
 //   - daemon の答えが agent_id を返さない (agent の登録を知らない古い daemon) 時は、登録を取り消して
-//     (watch_abort) 断り、実行を始めない
+//     (watch_abort) 断り、実行を始めない。取り消しが断られた時は、登録の id と残っているかもしれない
+//     ことと、status / abort での確かめ方を返す
 //   - agent の登録の終わりの文は、その agent の会話に足す。その agent 自身の abort では足さず、
-//     本体など他の会話の abort では登録した agent の会話に足す
+//     本体など他の会話の abort では登録した agent の会話に足す。agent 自身の abort より先に Web UI の
+//     停止が通った時 (abort は断られる) は、その停止の終わりの文を agent の会話に足す
+//   - 起床に Claude Code が「transcript が無い」と答えた agent (セッションにもう居ない) の登録は終わり
+//     (agent_gone を daemon に報告)、その agent に預けたその登録の文を捨てる。他の文 (agy の応答) は
+//     捨てない。他の理由で起こせなかった時は登録を続ける
 //   - daemon の watch.start の record が agent_id を持てば、その agent の会話に通知を足す
 //   - 登録の時点のエラー (every が 1 秒未満) は、daemon に頼まずに断る。owner が "session_id" と
 //     "cwd" の登録は daemon に頼む
@@ -60,6 +65,7 @@ import { startPipe, whenNamed } from "./module-pipe.ts";
 import { type ModuleState, newState } from "./register.ts";
 import { replyTo } from "./daemon-requests.ts";
 import { inputRefusalText, WATCH_DESCRIPTION } from "./tool-descriptions.ts";
+import { appendToConversation } from "./conversation-append.ts";
 import { watchTool } from "./watch.ts";
 
 const SID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -123,12 +129,20 @@ function engine(options: { socket?: boolean } = {}) {
     /** Whether the daemon answers watch_run with the agent_id it was asked
      * for (a daemon from before the field drops it). */
     echoesAgent: boolean;
+    /** The refusal the daemon answers watch_abort with (none: it stops it). */
+    abortRefusal?: { code: string; msg: string };
+    /** A stop of another (the Web UI's) that the daemon took first: its
+     * watch.stop carries this reason, and the abort is then refused. */
+    stoppedFirst?: string;
+    /** What `$.session.send` answers. */
+    sendAnswer: { isDelivered: true } | { isDelivered: false; reason: string };
   } = {
     refuseChildSends: 0,
     stopped: [],
     notRunning: new Set(),
     agents: [],
     echoesAgent: true,
+    sendAnswer: { isDelivered: true },
   };
   let pendingAbort: { pipe: FakePipe; request: JsonObject } | undefined;
   const answer = (pipe: FakePipe, request: JsonObject, body: object): void => {
@@ -160,6 +174,10 @@ function engine(options: { socket?: boolean } = {}) {
         });
         return;
       case "watch_abort":
+        if (control.abortRefusal !== undefined) {
+          answer(pipe, request, { ok: false, error: control.abortRefusal });
+          return;
+        }
         // As the daemon does: the module that runs it is asked watch.stop,
         // and the abort is answered once it replied.
         pendingAbort = { pipe, request };
@@ -171,7 +189,7 @@ function engine(options: { socket?: boolean } = {}) {
               v: 1,
               op: "watch.stop",
               id: "q-stop",
-              args: { id: request.id, reason: "abort" },
+              args: { id: request.id, reason: control.stoppedFirst ?? "abort" },
             },
           })}\n`,
         );
@@ -179,10 +197,19 @@ function engine(options: { socket?: boolean } = {}) {
       case "sidecar_reply":
         answer(pipe, request, { ok: true });
         if (pendingAbort !== undefined) {
-          answer(pendingAbort.pipe, pendingAbort.request, {
-            ok: true,
-            id: pendingAbort.request.id,
-          });
+          answer(
+            pendingAbort.pipe,
+            pendingAbort.request,
+            control.stoppedFirst !== undefined
+              ? {
+                  ok: false,
+                  error: {
+                    code: "not_found",
+                    msg: `登録 ${typeof pendingAbort.request.id === "string" ? pendingAbort.request.id : "?"} は、このセッションの範囲に無い`,
+                  },
+                }
+              : { ok: true, id: pendingAbort.request.id },
+          );
           pendingAbort = undefined;
         }
         return;
@@ -219,7 +246,7 @@ function engine(options: { socket?: boolean } = {}) {
       },
       send: async ({ to, text }) => {
         sentToAgents.push({ agentId: to.agentId, text });
-        return { isDelivered: true };
+        return control.sendAnswer;
       },
     },
     turn: { abort: unused },
@@ -484,6 +511,69 @@ describe("a subagent's or a teammate's registration", () => {
     await settle();
     expect(e.asked.map((a) => a.op)).toEqual(["watch_run", "watch_abort"]);
     expect(e.childLines).toEqual([]);
+  });
+
+  test("a daemon without the agent_id whose take-back is refused: the id is said, and that it may be left", async () => {
+    const e = engine();
+    await named(e);
+    e.control.echoesAgent = false;
+    e.control.abortRefusal = { code: "internal", msg: "boom" };
+    const result = await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    expect(result).toBe(
+      'ccmsg の daemon がこの plugin より古く subagent / teammate の登録を扱えない。登録 w1 を取り消せたか確かめられなかったので、daemon に残っているかもしれない (boom)。status で確かめ、残っていれば { "op": "abort", "id": "w1" } で止める。daemon を更新する (`ccmsg daemon restart`)',
+    );
+    expect(e.childLines).toEqual([]);
+  });
+
+  test("its own abort that a stop of the Web UI's came before: the abort is refused, and the stop's end goes into its conversation", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    e.control.stoppedFirst = "user_abort";
+    expect(await watchTool(e.$, e.state, { op: "abort", id: "w1", agentId: "a1" })).toBe(
+      "止めなかった: 登録 w1 は、このセッションの範囲に無い",
+    );
+    await settle();
+    expect(e.appendedTo).toEqual([{ agentId: "a1", text: watchEndText("w1", "user_abort") }]);
+  });
+
+  test("an agent the session has no more of (its wake finds no transcript): its registrations end, and their texts kept for it are dropped", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    // A text of another (agy's response) kept for the agent stays.
+    e.control.notRunning.add("a1");
+    await appendToConversation(e.$, e.state, { sid: SID, agentId: "a1" }, "agy の応答", {
+      wake: false,
+    });
+    e.control.sendAnswer = {
+      isDelivered: false,
+      reason: 'Agent "a1" could not be resumed: No transcript found for agent ID: a1.',
+    };
+    childSays(e, "w1", "green\n");
+    await settle();
+    expect(e.sentToAgents).toEqual([{ agentId: "a1", text: "." }]);
+    // Its run had ended: the child is told to forget it alone.
+    expect(e.childLines.slice(1)).toEqual([{ op: "forget", id: "w1", dir: DIR }]);
+    const reports = e.asked.filter((a) => a.op === "watch_report");
+    expect(reports.at(-1)).toMatchObject({ ended: [{ id: "w1", reason: "agent_gone" }] });
+    expect(e.state.heldAppends.get("a1")?.map((held) => held.text)).toEqual(["agy の応答"]);
+    expect(e.appendedTo).toEqual([]);
+  });
+
+  test("a wake not delivered for another reason leaves the registration on", async () => {
+    const e = engine();
+    await named(e);
+    await watchTool(e.$, e.state, { ...RUN, agentId: "a1" });
+    await settle();
+    e.control.notRunning.add("a1");
+    e.control.sendAnswer = { isDelivered: false, reason: "busy" };
+    childSays(e, "w1", "green\n");
+    await settle();
+    expect(e.childLines.slice(1)).toEqual([]);
+    expect(e.state.heldAppends.get("a1")).toHaveLength(1);
   });
 
   test("its own abort adds nothing to its conversation", async () => {

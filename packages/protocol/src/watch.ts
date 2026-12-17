@@ -431,7 +431,9 @@ export type WatchRecord = Output<typeof WatchRecordSchema>;
 
 /** Why a registration ended: the tool's `abort`, the Web UI's stop, its
  * `until`, an `on_error` run that ended with 0 (`succeeded`), a `never`
- * run that ended (`done`) or failed (`failed`). `moved` is an
+ * run that ended (`done`) or failed (`failed`), the subagent or teammate
+ * that registered it is no more in the session (`agent_gone`: no text is
+ * added, there being no conversation for it, §14). `moved` is an
  * `owner: "cwd"` registration the daemon moved to another session of its
  * cwd (§8): it ended in this session only, and goes on in the other, so the
  * module adds no text of its end and tells the daemon none. */
@@ -442,6 +444,7 @@ export const WatchEndReasonSchema = v.picklist([
   "succeeded",
   "done",
   "failed",
+  "agent_gone",
   "moved",
 ]);
 export type WatchEndReason = Output<typeof WatchEndReasonSchema>;
