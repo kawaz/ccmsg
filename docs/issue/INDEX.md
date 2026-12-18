@@ -15,7 +15,6 @@
 | 2026-12-08 | design | open | [watch-tool-command-output-to-context](./2026-12-08-watch-tool-command-output-to-context.md) | コマンドの出力の変化をセッションのコンテキストに追加する tool の設計 |  |
 | 2026-12-02 | bug | open | [compose-keys-e2e-fails-first-in-full-run](./2026-12-02-compose-keys-e2e-fails-first-in-full-run.md) | just e2e 全体の先頭で compose-keys.e2e.ts の FAB の Tab の試験が 1 回落ちた (単独では通る、原因未特定) |  |
 | 2026-12-01 | task | open | [claude-code-2-1-333](./2026-12-01-claude-code-2-1-333.md) | Claude Code 2.1.333 の変化 (/compact の行が session.append に届く、session.state と prompt.submit の wait false) への対応 |  |
-| 2026-11-30 | idea | open | [say-permit-nothing-to-reply](./2026-11-30-say-permit-nothing-to-reply.md) | say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない |  |
 | 2026-11-29 | request | open | [agy-in-timeline](./2026-11-29-agy-in-timeline.md) | agy の会話を webui の Timeline とエージェントの一覧で読めるようにする |  |
 | 2026-11-26 | idea | open | [idle-notification-drop-duplicate-result](./2026-11-26-idle-notification-drop-duplicate-result.md) | teammate の待機通知の result を、報告が別に届いている時は落とす |  |
 | 2026-11-25 | request | open | [agy-tool](./2026-11-25-agy-tool.md) | agy (Antigravity の CLI) を ccmsg の tool から会話として使う |  |

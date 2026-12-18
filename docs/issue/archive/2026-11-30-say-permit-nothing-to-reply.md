@@ -1,9 +1,9 @@
 ---
-title: say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない
+title: say と permit の後に、応答本文で「声をかけた」「許可を求めた」と繰り返させない
 status: resolved
-close_reason: implemented
 category: idea
 created: 2026-11-30
+close_reason: implemented
 ---
 
 # say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない
