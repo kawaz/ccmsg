@@ -2,6 +2,13 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.553.2 <a id="v0.553.2"></a>
+
+2026-12-18
+
+- tool `say` と `permit` の description に、知らせた内容を応答本文に重複して書かず、他に伝える内容が無ければ応答本文を `nothing_to_reply` の 1 語で終えることを追加した (`comment_reply` と同じ扱い)
+- skill `ccmsg` の本文から、`comment_reply` の description と重複していた返信手順の項目を削除した
+
 ## v0.553.1 <a id="v0.553.1"></a>
 
 2026-12-17
