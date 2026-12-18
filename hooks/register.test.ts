@@ -3723,7 +3723,11 @@ describe("the ccmsg tools", () => {
       ["watch", WATCH_DESCRIPTION, true],
       ["agy", AGY_DESCRIPTION, true],
     ]);
-    expect(COMMENT_REPLY_DESCRIPTION).toContain(`\`${NOTHING_TO_REPLY_TEXT}\` の 1 語だけで終える`);
+    // say and permit likewise: what they showed is not said again in the
+    // body, which is the one word when there is nothing else to tell.
+    for (const description of [COMMENT_REPLY_DESCRIPTION, SAY_DESCRIPTION, PERMIT_DESCRIPTION]) {
+      expect(description).toContain(`\`${NOTHING_TO_REPLY_TEXT}\` の 1 語だけで終える`);
+    }
     // agy's fields are one object of their types, no top-level oneOf / anyOf
     // (DR-0066 §3, §14): which go together is the handler's to read. Its
     // model and effort are the choices of the daemon's list of agy's models.

@@ -1,6 +1,7 @@
 ---
 title: say と permit の後に、本文で「声をかけた」「許可を求めた」と言い直させない
-status: open
+status: resolved
+close_reason: implemented
 category: idea
 created: 2026-11-30
 ---
@@ -21,4 +22,4 @@ created: 2026-11-30
 
 ## 決めること
 
-- [ ] 実装するかどうかを決定する (kawaz の返事待ち)。なお webui の折りたたみ (`nothing_to_reply` 1 行応答の折り畳み) は現行実装のままで動作する。
+- [x] 実装するかどうかを決定する (kawaz 2026-12-18: `comment_reply` と同じく、`say` と `permit` の description に簡潔に記載する。tool の戻り値には追加しない)。なお webui の折りたたみ (`nothing_to_reply` 1 行応答の折り畳み) は現行実装のままで動作する。

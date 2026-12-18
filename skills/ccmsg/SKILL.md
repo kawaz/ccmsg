@@ -59,11 +59,7 @@ description: ccmsg の tool (send / say / peers / session / permit / comment_rep
 
 ### 返信手順
 
-- コメント 1 件につき `mcp__ccmsg-v1__comment_reply` を 1 回呼ぶ（`cid` と `body` を指定。複数コメントを 1 回にまとめない）
-- 返信内容は応答本文に重複記載しない（web UI では応答と同じ吹き出しに並ぶため）。すべての返信で回答が完結したら、応答本文は `nothing_to_reply` の 1 語のみで終える
-- キュー送信でコメント行の入力と通常プロンプトが並んで届いた場合は、コメントには `comment_reply`、通常プロンプトには応答本文で答える（この場合 `nothing_to_reply` は使わない）
-- `comment_reply` tool が使えない環境では、対象の `cid` を明示して応答本文で返す
-- subagent / teammate からは使用不可（コメントは本体セッションに届く）
+コメント 1 件につき `mcp__ccmsg-v1__comment_reply` を 1 回呼ぶ（`cid` と `body` を指定）。使い方の詳細は tool の description に従う。`comment_reply` tool が使えない環境では、対象の `cid` を明示して応答本文で返す。
 
 ## 図と数式の描画
 

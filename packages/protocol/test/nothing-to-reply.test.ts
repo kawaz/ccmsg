@@ -10,6 +10,8 @@ describe("the word a response with nothing to tell is", () => {
   test("is nothing_to_reply, the one the ccmsg skill tells the agent to write", async () => {
     expect(NOTHING_TO_REPLY_TEXT).toBe("nothing_to_reply");
     const skill = await Bun.file(new URL("../../../skills/ccmsg/SKILL.md", import.meta.url)).text();
-    expect(skill).toContain(`\`${NOTHING_TO_REPLY_TEXT}\``);
+    // The skill's description (always in the context) names the word; the
+    // rules of its use are in the tools' descriptions, not the skill's body.
+    expect(skill).toContain(`本文は ${NOTHING_TO_REPLY_TEXT} の 1 語`);
   });
 });

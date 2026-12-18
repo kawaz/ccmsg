@@ -213,7 +213,7 @@ sequenceDiagram
   ```
 
   - 「同じ内容を応答の本文に書き直さない」は、`comment_reply` が応答と同じ吹き出しで描画される (§12) ため本文重複を防ぐ目的 (未記載時は毎回本文にも要約が書かれた、「測ること」3)
-  - skill 本文には「返信で言い切れたら、その後の応答本文は `nothing_to_reply` の 1 語のみで終える」も記載する (kawaz 2026-11-24)。この語は「応答本文で追加伝達することが無い」を意味し、コメント返信以外でも汎用的に使う (kawaz 2026-11-26)。protocol 定数 (`NOTHING_TO_REPLY_TEXT`、`nothing-to-reply.ts`) として定義し、webui の TL は本文 1 行にこの語のみを含む応答を吹き出しにせず「N items」の fold へ入れる (§12)。英字 1 語にするのは言語・翻訳ブレを避けるため。空本文終了を採らないのは、Claude Code 2.1.330 が可視出力無し応答の直後に継続促進文 (`Your previous response had no visible output. …`) を差し込んで余分な turn を回すため (実測 2026-11-24)
+  - 「返信で言い切れたら、その後の応答本文は `nothing_to_reply` の 1 語のみで終える」は、`comment_reply` の description と skill の description に記載する (kawaz 2026-11-24。skill 本文には重複して書かない、kawaz 2026-12-18)。`say` と `permit` の description にも、知らせた内容を応答本文に重複して書かず、他に伝える内容が無ければこの語で終えることを記載する (kawaz 2026-12-18)。この語は「応答本文で追加伝達することが無い」を意味し、コメント返信以外でも汎用的に使う (kawaz 2026-11-26)。protocol 定数 (`NOTHING_TO_REPLY_TEXT`、`nothing-to-reply.ts`) として定義し、webui の TL は本文 1 行にこの語のみを含む応答を吹き出しにせず「N items」の fold へ入れる (§12)。英字 1 語にするのは言語・翻訳ブレを避けるため。空本文終了を採らないのは、Claude Code 2.1.330 が可視出力無し応答の直後に継続促進文 (`Your previous response had no visible output. …`) を差し込んで余分な turn を回すため (実測 2026-11-24)
   - tool フルネームと引数を書くのは、deferred 未ロード tool を ToolSearch 無しで直接呼ばせるため (DR-0039 §3)
   - 「この tool が無ければ本文で返す」は、更新前起動セッションや module 不在セッションへの配慮
   - skill 本文にはコメントブロックの読み方 (`comment` / `on` 4 種 / `btw_req` / `btw_res` / `before` / `select` / `after` / `body`) と返信規約を記載し、新 `cid` や失敗時の扱いは `comment_reply` の description に置く (DR-0039 §3)
