@@ -567,11 +567,10 @@ for (const engine of BROWSERS) {
 }
 
 /** Takes the unsent comment `unsent` back: its 編集, then the comment tab's
- * 削除, confirmed (DR-0062 §3). */
+ * 削除, pressed twice (DR-0062 §3). */
 async function takeBack(page: Page, unsent: Locator): Promise<void> {
   await unsent.getByRole("button", { name: "編集" }).click();
-  page.once("dialog", (dialog) => void dialog.accept());
-  await inputPanel(page).getByRole("button", { name: "削除", exact: true }).click();
+  await inputPanel(page).getByRole("button", { name: "削除 に切り替える" }).dblclick();
   await unsent.waitFor({ state: "detached" });
 }
 

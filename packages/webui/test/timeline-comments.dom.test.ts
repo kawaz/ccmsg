@@ -74,6 +74,7 @@ import {
 } from "../../protocol/test/transcript-rows.ts";
 import { instanceOf, MemStorage, stubGlobal, stubProperty } from "./helpers.ts";
 import { withDom } from "./dom.ts";
+import { holdWait } from "./held-wait.ts";
 import {
   chosenInputTab,
   commentFailure,
@@ -1189,24 +1190,12 @@ describe("the 💬 filter", () => {
   });
 
   // 削除は編集で開いた場合のみ 3 分割ボタンのすぐ左に表示される。Tab で止まらず、クリックしてもフォーカス
-  // を奪わない。confirm で OK の場合のみ削除する (kawaz 2026-12-02)。
-  test("削除 stands left of the split button for a comment being changed alone, takes no focus, and takes the comment back once confirmed", async () => {
-    const { root, deletes } = await open(
+  // を奪わない (kawaz 2026-12-02)。
+  test("削除 stands left of the split button for a comment being changed alone, and takes no focus", async () => {
+    const { root } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
       "comment",
-    );
-    const answers: boolean[] = [false, true];
-    const asked: string[] = [];
-    restores.push(
-      stubProperty(window, "confirm", {
-        value: (message: string) => {
-          asked.push(message);
-          return answers.shift() ?? false;
-        },
-        configurable: true,
-        writable: true,
-      }),
     );
     // A new comment has none.
     await openReply(root);
@@ -1224,7 +1213,7 @@ describe("the 💬 filter", () => {
       "後で",
       "送る",
     ]);
-    const remove = instanceOf(float.querySelector(".tl-comment-delete"), HTMLButtonElement, "削除");
+    const remove = deleteButton(float);
     expect(remove.tabIndex).toBe(-1);
     expect(remove.nextElementSibling?.classList.contains("send-split")).toBe(true);
     const stops = [...float.querySelectorAll("button, select, textarea, input, a[href]")]
@@ -1239,39 +1228,76 @@ describe("the 💬 filter", () => {
       remove.dispatchEvent(down);
       expect(down.defaultPrevented).toBe(true);
     }
-    // Not confirmed: nothing is taken back and the panel stays.
-    await pressed(remove);
-    expect(asked).toEqual(["このコメントを削除しますか？"]);
+  });
+
+  // 削除は 3 分割ボタンの区画と同じ押し方 (kawaz 2026-12-23): 1 回目は選択中になるだけで、
+  // 選択中の 2 回目で削除する。1 秒で選択中が解け、その後の押下は 1 回目に数え直す。
+  // 3 分割ボタンの選択は変わらない。
+  test("削除 is chosen by the first press and takes the comment back by a press within a second, one after it being a first press again", async () => {
+    const { root, deletes } = await open(
+      [...exchange(1)],
+      [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
+      "comment",
+    );
+    const second = holdWait(1000);
+    restores.push(second.restore);
+    await act(() => editButton(unsentBubble(root)).click());
+    const float = openForm(root);
+    const remove = deleteButton(float);
+    expect(deleteShown(remove)).toEqual({ current: null, name: "削除 に切り替える" });
+    for (let round = 0; round < 2; round++) {
+      await pressed(remove);
+      expect(deleteShown(remove)).toEqual({ current: "true", name: "削除" });
+      expect(chosenOf(float)).toBe("後で");
+      expect(second.pending()).toBe(1);
+      await act(() => second.run());
+      expect(deleteShown(remove)).toEqual({ current: null, name: "削除 に切り替える" });
+    }
     expect(deletes).toEqual([]);
-    expect(inputPanelOf(root)).not.toBeNull();
+    expect(remove.textContent).toBe("削除");
+    await pressed(remove);
+    expect(deletes).toEqual([]);
     await pressed(remove);
     expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
     expect(inputPanelOf(root)).toBeNull();
+    expect(second.pending()).toBe(0);
   });
 
-  // 本文が空の時の ⌘Enter (kawaz 2026-12-02): 編集で開いたものは confirm で OK なら削除、
-  // 新規は確認せずにパネルを閉じる。空の時に区画をクリックしても何もしない。
-  test("⌘Enter with no text takes a comment being changed back once confirmed, and closes the panel on a new one unasked", async () => {
+  // 選択中のままパネルを閉じると選択は残らない: 開き直した後の押下は 1 回目に数える。
+  test("削除 chosen is let go with the panel: opened again, a press is a first one", async () => {
+    const { root, deletes } = await open(
+      [...exchange(1)],
+      [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
+      "comment",
+    );
+    const second = holdWait(1000);
+    restores.push(second.restore);
+    await act(() => editButton(unsentBubble(root)).click());
+    await pressed(deleteButton(openForm(root)));
+    const close = inputClose(root);
+    await act(() => close.click());
+    expect(second.pending()).toBe(0);
+    await act(() => editButton(unsentBubble(root)).click());
+    await pressed(deleteButton(openForm(root)));
+    expect(deletes).toEqual([]);
+    expect(deleteShown(deleteButton(openForm(root))).current).toBe("true");
+  });
+
+  // 本文が空の時の ⌘Enter: 編集で開いたものは「削除」を押すのと同じ (kawaz 2026-12-23)、
+  // 新規は 1 回でパネルを閉じる (kawaz 2026-12-02)。キーを押し続けた時のリピートは 2 回目に
+  // 数えない。空の時に区画をクリックしても何もしない。
+  test("⌘Enter with no text presses 削除 on a comment being changed, and closes the panel on a new one", async () => {
     const { root, deletes, updates, adds } = await open(
       [...exchange(1)],
       [comment({ cid: "c0001", body: "元の文", updated_at: "v1" })],
       "comment",
     );
-    let confirms = 0;
-    restores.push(
-      stubProperty(window, "confirm", {
-        value: () => {
-          confirms += 1;
-          return true;
-        },
-        configurable: true,
-        writable: true,
-      }),
-    );
-    const commandEnter = async (input: HTMLTextAreaElement) => {
+    const second = holdWait(1000);
+    restores.push(second.restore);
+    const commandEnter = async (input: HTMLTextAreaElement, repeat = false) => {
       await act(async () => {
         input.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }),
+          new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, repeat }),
         );
         await settled();
       });
@@ -1279,7 +1305,6 @@ describe("the 💬 filter", () => {
     await openReply(root);
     await write(formInput(openForm(root)), "  ");
     await commandEnter(formInput(openForm(root)));
-    expect(confirms).toBe(0);
     expect(inputPanelOf(root)).toBeNull();
     expect(
       itemOf(root, uuidOf("a", 1))
@@ -1292,10 +1317,20 @@ describe("the 💬 filter", () => {
     await write(formInput(float), "");
     // The side pressed with no text runs nothing.
     await pressed(sideOf(float, "後で"));
-    expect(confirms).toBe(0);
     expect(updates).toEqual([]);
+    const remove = deleteButton(float);
+    expect(deleteShown(remove).current).toBeNull();
     await commandEnter(formInput(float));
-    expect(confirms).toBe(1);
+    expect(deleteShown(remove).current).toBe("true");
+    await commandEnter(formInput(float), true);
+    expect(deletes).toEqual([]);
+    await act(() => second.run());
+    expect(deleteShown(remove).current).toBeNull();
+    await commandEnter(formInput(float), true);
+    expect(deleteShown(remove).current).toBeNull();
+    await commandEnter(formInput(float));
+    expect(deletes).toEqual([]);
+    await commandEnter(formInput(float));
     expect(deletes).toEqual([{ cid: "c0001", seen: "v1" }]);
     expect(inputPanelOf(root)).toBeNull();
   });
@@ -2971,6 +3006,16 @@ function editButton(bubble: HTMLElement): HTMLButtonElement {
   const buttons = [...bubble.querySelectorAll(".tl-comment-actions button")];
   expect(buttons.map((b) => b.textContent)).toEqual(["編集"]);
   return instanceOf(buttons[0], HTMLButtonElement, "編集");
+}
+
+/** The panel's 削除. */
+function deleteButton(float: HTMLElement): HTMLButtonElement {
+  return instanceOf(float.querySelector(".tl-comment-delete"), HTMLButtonElement, "削除");
+}
+
+/** Whether 削除 is chosen, and its name, as assistive technology is told. */
+function deleteShown(remove: HTMLButtonElement): { current: string | null; name: string | null } {
+  return { current: remove.getAttribute("aria-current"), name: remove.getAttribute("aria-label") };
 }
 
 /** The text of the comment written in the panel `float`. */

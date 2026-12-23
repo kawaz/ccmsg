@@ -4,9 +4,10 @@
 // stays where it is on the screen) with the comment's text and 後で chosen.
 // 後で there changes the same comment (one bubble, the new text), 送る changes
 // it and puts it in the session, and 削除, left of the split button, takes it
-// back once confirmed. 削除 takes no Tab stop; ⌘Enter with no text takes the
-// comment back the same way. A new comment's tab has no 削除, and ⌘Enter with
-// no text closes the input unasked.
+// back by a press while it is chosen: the first press chooses it, for a
+// second (kawaz 2026-12-23). 削除 takes no Tab stop; ⌘Enter with no text
+// presses it. A new comment's tab has no 削除, and ⌘Enter with no text closes
+// the input.
 //
 // The session is the test's own: a hello on the daemon's socket with a
 // transcript the test wrote, and a run of its hooks module the test stands in
@@ -181,14 +182,19 @@ for (const engine of BROWSERS) {
     );
 
     test(
-      "削除 stands left of the split button, takes no Tab stop, and takes it back once confirmed; so does ⌘Enter with no text",
+      "削除 stands left of the split button, takes no Tab stop, and takes it back by a second press within a second; so does ⌘Enter with no text",
       async () => {
+        // The page's timers are moved by hand once paused: the second 削除
+        // stays chosen for passes when the test says.
+        await page.clock.install();
         const body = `${engine.name()} の消す文`;
         const unsent = await keepLater(body);
         await unsent.getByRole("button", { name: "編集" }).click();
         const form = inputPanel(page);
         await form.waitFor();
-        const remove = form.getByRole("button", { name: "削除", exact: true });
+        const remove = form.locator(".tl-comment-delete");
+        const chosen = form.getByRole("button", { name: "削除", exact: true });
+        const resting = form.getByRole("button", { name: "削除 に切り替える" });
         expect(await remove.getAttribute("tabindex")).toBe("-1");
         // Just left of the split button, on its line.
         const at = await remove.boundingBox();
@@ -211,29 +217,62 @@ for (const engine of BROWSERS) {
           expect(await remove.evaluate((el) => el === document.activeElement)).toBe(false);
         }
         await text.focus();
-        // Dismissed: nothing is taken back, and the text keeps the focus.
-        page.once("dialog", (dialog) => void dialog.dismiss());
+        /** How 削除 is drawn once what is moving has come to rest. */
+        const drawn = () =>
+          remove.evaluate(async (el) => {
+            await Promise.all(el.getAnimations().map((animation) => animation.finished));
+            const style = getComputedStyle(el);
+            return { ground: style.backgroundColor, moves: style.transitionDuration !== "0s" };
+          });
+        const atRest = await drawn();
+        expect(atRest.moves).toBe(false);
+        await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+
+        // The first press chooses it: filled with its red, moving into it, in
+        // the same place, and the text keeps the focus. Nothing is taken back.
         await remove.click();
+        await chosen.waitFor();
+        expect(await remove.getAttribute("aria-current")).toBe("true");
+        expect(await drawn()).toEqual({ ground: ink, moves: true });
+        expect(await remove.boundingBox()).toEqual(at);
+        expect(await split.boundingBox()).toEqual(splitAt);
         expect(await text.evaluate((el) => el === document.activeElement)).toBe(true);
-        expect(await form.isVisible()).toBe(true);
+        expect(await split.locator('[aria-current="true"]').innerText()).toBe("後で");
+        // A second passes: it is as it was, at once.
+        await page.clock.runFor(1100);
+        await resting.waitFor();
+        expect(await remove.getAttribute("aria-current")).toBeNull();
+        expect(await drawn()).toEqual(atRest);
+        expect(await remove.boundingBox()).toEqual(at);
+        // A press now is a first one again.
+        await remove.click();
+        await chosen.waitFor();
+        await page.clock.runFor(1100);
+        await resting.waitFor();
         expect(await unsent.isVisible()).toBe(true);
-        // ⌘Enter with no text asks the same; accepted, the comment goes.
+
+        // ⌘Enter with no text goes the same: chosen, then taken back.
         await text.fill("");
-        let asked = "";
-        page.once("dialog", (dialog) => {
-          asked = dialog.message();
-          void dialog.accept();
-        });
         await page.keyboard.press("Control+Enter");
+        await chosen.waitFor();
+        expect(await unsent.isVisible()).toBe(true);
+        await page.keyboard.press("Control+Enter");
+        await page.clock.resume();
         await form.waitFor({ state: "detached" });
         await unsent.waitFor({ state: "detached" });
-        expect(asked).toBe("このコメントを削除しますか？");
+
+        // Two presses of the button take it back.
+        const other = await keepLater(`${engine.name()} の押して消す文`);
+        await other.getByRole("button", { name: "編集" }).click();
+        await resting.dblclick();
+        await form.waitFor({ state: "detached" });
+        await other.waitFor({ state: "detached" });
       },
       E2E_TIMEOUT_MS,
     );
 
     test(
-      "a new comment's tab has no 削除, and ⌘Enter with no text closes the input unasked",
+      "a new comment's tab has no 削除, and ⌘Enter with no text closes the input",
       async () => {
         await page.goto(`${webui.url}s/${SID}/timeline/head`);
         const answer = page.locator(".tl-bubble-assistant").filter({ hasText: "答え 1" });
@@ -246,15 +285,9 @@ for (const engine of BROWSERS) {
           (el) => el === document.activeElement,
           await text.elementHandle(),
         );
-        expect(await form.getByRole("button", { name: "削除", exact: true }).count()).toBe(0);
-        let asked = false;
-        page.once("dialog", (dialog) => {
-          asked = true;
-          void dialog.dismiss();
-        });
+        expect(await form.locator(".tl-comment-delete").count()).toBe(0);
         await page.keyboard.press("Control+Enter");
         await form.waitFor({ state: "detached" });
-        expect(asked).toBe(false);
       },
       E2E_TIMEOUT_MS,
     );

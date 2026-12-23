@@ -13666,7 +13666,8 @@ button.tl-comment-label {
 }
 
 /* 編集中の未送信コメント削除ボタン (DR-0062 §3)。3 分割送信ボタンのすぐ左に
- * 赤枠・赤字で配置し、高さとヒット領域を揃える。折り返し時も 3 分割ボタンと離れない。 */
+ * 赤枠・赤字で配置し、高さとヒット領域を揃える。折り返し時も 3 分割ボタンと離れない。
+ * 1 回押して選択中 (aria-current) の間は赤塗りにする。寸法は変えない。 */
 .tl-comment-run {
   display: flex;
   align-items: center;
@@ -13684,6 +13685,16 @@ button.tl-comment-label {
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
+}
+
+/* transition は選択中の側だけに書く: 押して選択中になる時はなめらかに、時間で戻る時は
+ * 即時に変わる (DR-0056)。 */
+.tl-comment-delete[aria-current="true"] {
+  background: var(--danger);
+  color: var(--accent-fg);
+  transition:
+    background-color 0.1s ease,
+    color 0.1s ease;
 }
 
 .tl-comment-delete:disabled {

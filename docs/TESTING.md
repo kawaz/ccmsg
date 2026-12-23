@@ -57,7 +57,7 @@
 - 配線の正しさは happy-dom でマウントして確認し、実ブラウザでのみ起きる振る舞いは `just e2e` のテスト（下記「実ブラウザテスト」）で固定し、見た目は Playwright（`/verify`）で確認する。
 - custom hook は `packages/webui/test/render-hook.ts` の `renderHook` で単体マウントし、戻り値と DOM を確認する。hook に渡す ref の DOM は `extra` で同一 component 内に描画する。
 - Timeline とその hook（`components/timeline/`）は `packages/webui/test/timeline-harness.ts` を使用する。`FakeTranscriptWs` が transcript 系のリクエスト（read / subscribe / fork_origin）を記録し、応答はテストが任意のタイミングで返す。store は本物を使用し、応答が reducer を経由して描画に到達するまでを検証する。
-- Timeline をセッションの入力パネル（`SessionInputComposer`）と一緒にマウントするテスト（コメントを書く流れ）は `packages/webui/test/timeline-comment-input.ts` の `TimelineWithInput` を使用する。範囲選択が落ち着くまでの待ち（`useQuotableSelection` の `SELECTION_SETTLE_MS`）は実時間で待たず、同ファイルの `holdTimers`（全タイマーを手で進める）か `packages/webui/test/selection-settle.ts` の `holdSelectionSettle`（その長さのタイマーだけを手で進める）で進める。
+- Timeline をセッションの入力パネル（`SessionInputComposer`）と一緒にマウントするテスト（コメントを書く流れ）は `packages/webui/test/timeline-comment-input.ts` の `TimelineWithInput` を使用する。範囲選択が落ち着くまでの待ち（`useQuotableSelection` の `SELECTION_SETTLE_MS`）は実時間で待たず、同ファイルの `holdTimers`（全タイマーを手で進める）か `packages/webui/test/selection-settle.ts` の `holdSelectionSettle`（その長さのタイマーだけを手で進める）で進める。ほかの長さの待ちは `packages/webui/test/held-wait.ts` の `holdWait(ms)`（指定した長さのタイマーだけを手で進める）を使う。
 
 ## 実ブラウザテスト (`just e2e`)
 

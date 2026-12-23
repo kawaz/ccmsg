@@ -24,11 +24,13 @@
 // text and attachments with 後で chosen, and changes the kept one
 // (`comment_update`, its cid kept): 後で keeps it unsent (a btw stays a btw),
 // 送る sends it last after everything stocked as a new one's 送る does, btw
-// asks it of a fork now. 削除, left of the split button, takes it back once
-// `window.confirm` says so, as ⌘+Enter with no text does; it takes no focus
-// (no Tab stop, a press leaves the focus where it is). What the box holds is
-// not kept: opened again, it starts from the comment.
-import { useCallback, useState } from "preact/hooks";
+// asks it of a fork now. 削除, left of the split button, goes as its sides do:
+// the first press only chooses it, a press while it is chosen takes the
+// comment back. It stays chosen for DELETE_CHOSEN_MS. ⌘+Enter with no text
+// presses it. It takes no focus (no Tab stop, a press leaves the focus where
+// it is). What the box holds is not kept: opened again, it starts from the
+// comment.
+import { useCallback, useEffect, useState } from "preact/hooks";
 import type { CommentRecord, QueueSendItem, ReplyOf, UserComment } from "@ccmsg/protocol";
 import { useApp } from "../context.ts";
 import { useStoreState } from "../useStore.ts";
@@ -45,7 +47,7 @@ import { shouldSendOnKeyDown } from "./composer-keydown.ts";
 import { AttachFileButton, ComposerAttachments } from "./ComposerAttachments.tsx";
 import { ComposeViewTabs, useComposeView } from "./ComposePreview.tsx";
 import { PasteButton } from "./PasteButton.tsx";
-import { SendSplitButton, type SendMode } from "./SendSplitButton.tsx";
+import { chooseName, SendSplitButton, type SendMode } from "./SendSplitButton.tsx";
 import { InputTextareaFrame, type InputBoxProps } from "./SessionInputFrame.tsx";
 import { clearTabDraft } from "./tab-drafts.ts";
 import { CommentWritingOn } from "./timeline/comments.tsx";
@@ -54,6 +56,10 @@ import { useAttachmentInput } from "./useAttachmentInput.ts";
 import { useTabDraftBox } from "./useTabDraftBox.ts";
 
 const NO_RECORDS: ReadonlyMap<string, CommentRecord> = new Map();
+
+/** How long 削除 stays chosen after its first press: a press within it takes
+ * the comment back, one after it is a first press again. */
+const DELETE_CHOSEN_MS = 1000;
 
 export function SessionInputCommentBox({
   sid,
@@ -92,6 +98,13 @@ export function SessionInputCommentBox({
   const [mode, setMode] = useState<SendMode>(() =>
     "comment" in writing || anchorsQuote(writing.anchor) ? "later" : "now",
   );
+  // 削除 has been pressed once, and goes back by itself.
+  const [deleteChosen, setDeleteChosen] = useState(false);
+  useEffect(() => {
+    if (!deleteChosen) return;
+    const timer = setTimeout(() => setDeleteChosen(false), DELETE_CHOSEN_MS);
+    return () => clearTimeout(timer);
+  }, [deleteChosen]);
   const [failure, setFailure] = useState<string | null>(null);
   // The text and files a comment was made with (or may have been, no answer
   // coming): not asked for again as they stand.
@@ -220,10 +233,16 @@ export function SessionInputCommentBox({
       onBusy(false);
     }
   }
-  /** 削除 of the comment being changed: taken back once the person says so. */
+  /** A press of 削除: the first chooses it, one while it is chosen takes the
+   * comment being changed back. */
+  function pressDelete() {
+    if (busy) return;
+    setDeleteChosen(!deleteChosen);
+    if (deleteChosen) void remove();
+  }
+  /** Take the comment being changed back (`comment_delete`). */
   async function remove() {
-    if (busy || changed === undefined) return;
-    if (!window.confirm("このコメントを削除しますか？")) return;
+    if (changed === undefined) return;
     onBusy(true);
     setFailure(null);
     try {
@@ -240,13 +259,14 @@ export function SessionInputCommentBox({
     }
   }
   /** ⌘+Enter (Ctrl+Enter) in the text: with a text the chosen side runs;
-   * with none, a comment being changed is taken back as 削除 does, and a new
-   * one, with nothing to take back, closes the panel. */
-  function run() {
+   * with none, it presses 削除 on a comment being changed, and closes the
+   * panel on a new one, with nothing to take back. The keys held down are one
+   * press of 削除: their repeats (`repeat`) do not count as the second. */
+  function run(repeat: boolean) {
     if (busy) return;
     if (!empty) void submit();
-    else if (changed !== undefined) void remove();
-    else onDone();
+    else if (changed === undefined) onDone();
+    else if (!repeat) pressDelete();
   }
   const split = (
     <SendSplitButton
@@ -287,7 +307,7 @@ export function SessionInputCommentBox({
           onKeyDown={(event) => {
             if (!shouldSendOnKeyDown(event)) return;
             event.preventDefault();
-            run();
+            run(event.repeat);
           }}
           onPaste={attach.onPaste}
           onDragOver={attach.onDragOver}
@@ -319,12 +339,14 @@ export function SessionInputCommentBox({
             <button
               type="button"
               class="tl-comment-delete"
+              aria-current={deleteChosen ? "true" : undefined}
+              aria-label={deleteChosen ? "削除" : chooseName("削除")}
               tabIndex={-1}
               disabled={busy}
               // No focus from a press, wherever the focus is (the panel's
               // capture keeps the text's only while it has it).
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => void remove()}
+              onClick={pressDelete}
             >
               削除
             </button>

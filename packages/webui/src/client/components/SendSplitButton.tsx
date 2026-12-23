@@ -41,8 +41,9 @@ const SIDES: Readonly<Record<SendMode, Side>> = {
 
 const ORDER: readonly SendMode[] = ["btw", "later", "now"];
 
-/** A side's name while it is not chosen: pressing it chooses it. */
-function chooseName(text: string): string {
+/** A side's name while it is not chosen: pressing it chooses it. The comment
+ * tab's 削除, pressed twice as a side is, is named the same way. */
+export function chooseName(text: string): string {
   return `${text} に切り替える`;
 }
 
