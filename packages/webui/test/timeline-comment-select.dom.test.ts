@@ -7,6 +7,8 @@
 //     いる時は comment のタブに 💬 が付いて押せるようになり、押すとその引用に切り替わる。
 //     選択の両端に出すボタンは無い。保存時は応答・ユーザ発言の中なら selection アンカー、
 //     コメントの中なら comment アンカーの comment_add を送る
+//   - comment のタブの 3 分割ボタンは、引用へのコメントを書き始めた時は「後で」が選ばれている
+//     (そのまま実行すると保存だけして送らない)。吹き出し全体へのコメントは「送る」が選ばれている
 //   - 吹き出しの「返信」は、引用できる選択がその吹き出しの中にあれば (押す前に選択が解かれていれば
 //     最後に読んだ選択)、FAB の 💬 と同じ引用へのコメントを書く。選択が無い・別の吹き出しの中に
 //     ある時は、その吹き出し全体へのコメントを書く
@@ -104,6 +106,8 @@ interface Opened {
   root: HTMLElement;
   store: Store;
   adds: Array<Parameters<FakeTranscriptWs["handle"]["commentAdd"]>[1]>;
+  /** The items of each queue_send asked. */
+  sends: QueueSendItem[][];
   /** The page's timers, held from here on: what waits for the selection to
    * settle runs when the test runs them. */
   timers: HeldTimers;
@@ -136,6 +140,7 @@ async function open(
   });
   const ws = new FakeTranscriptWs(store);
   const adds: Opened["adds"] = [];
+  const sends: Opened["sends"] = [];
   const handle = {
     ...ws.handle,
     commentAdd: (sid: string, input: Opened["adds"][number]) => {
@@ -146,15 +151,17 @@ async function open(
       });
     },
     // 送るは保存の後に溜めた分ごと送る (§11): 送れたと答え、パネルが閉じる。
-    queueSend: (_sid: string, items: readonly QueueSendItem[]) =>
-      Promise.resolve({
+    queueSend: (_sid: string, items: readonly QueueSendItem[]) => {
+      sends.push([...items]);
+      return Promise.resolve({
         ok: true as const,
         results: items.map((item) =>
           item.kind === "comment"
             ? { kind: "comment" as const, id: item.cid, outcome: "sent" as const }
             : { kind: "draft" as const, id: item.id, outcome: "sent" as const },
         ),
-      }),
+      });
+    },
   };
   const root = await mounted.mount(
     store,
@@ -166,7 +173,7 @@ async function open(
   await read.answer(page([...lines]));
   const timers = holdTimers();
   restores.push(timers.restore);
-  return { root, store, adds, timers };
+  return { root, store, adds, sends, timers };
 }
 
 /** Chooses `words` in the text below `scope`, and lets the selection settle:
@@ -221,8 +228,14 @@ function quotableOf(root: HTMLElement, uuid: string): HTMLElement {
   );
 }
 
+/** The text of the side chosen on the panel's split button. */
+function chosenSide(root: HTMLElement): string | null | undefined {
+  return inputPanel(root).querySelector('.send-split > [aria-current="true"]')?.textContent;
+}
+
 /** Writes `text` as the comment in the open panel and presses the chosen
- * side (送る: kept, then sent). */
+ * side (後で on a quote: kept unsent; 送る on a whole bubble: kept, then
+ * sent). */
 async function save(root: HTMLElement, text: string): Promise<void> {
   const input = commentText(root);
   await act(() => {
@@ -889,15 +902,88 @@ describe("the quotes painted (DR-0062 §12, §3, P31)", () => {
   });
 });
 
-describe("a bubble's 返信 with a quote chosen (DR-0062 §3)", () => {
-  function replyOf(root: HTMLElement, uuid: string): HTMLButtonElement {
-    return instanceOf(
-      bubbleOf(root, uuid).querySelector(".tl-comment-reply"),
-      HTMLButtonElement,
-      `the 返信 of ${uuid}`,
-    );
-  }
+function replyOf(root: HTMLElement, uuid: string): HTMLButtonElement {
+  return instanceOf(
+    bubbleOf(root, uuid).querySelector(".tl-comment-reply"),
+    HTMLButtonElement,
+    `the 返信 of ${uuid}`,
+  );
+}
 
+describe("the side chosen when the comment tab starts a comment (DR-0062 §3)", () => {
+  // 何を保証するか (DR-0062 §3): 引用へのコメントを書き始めた時は「後で」が選ばれていて、
+  // そのまま実行すると保存だけして送らない (queue_send を呼ばない)。パネルは閉じる。
+  test("on a quote in a response: 後で is chosen, and running it keeps the comment unsent", async () => {
+    const { root, adds, sends, timers } = await open(rows());
+    await choose(timers, quotableOf(root, ANSWER_UUID), "状態ファイル");
+    await act(() => inputFab(root).click());
+    expect(chosenSide(root)).toBe("後で");
+    await save(root, "どこの?");
+    expect(adds).toEqual([
+      { anchor: QUOTE, body: "どこの?", attachments: [], btw: false, sendNow: false },
+    ]);
+    expect(sends).toEqual([]);
+    expect(inputPanelOf(root)).toBeNull();
+  });
+
+  // 何を保証するか (DR-0062 §3): 「返信」から取った引用でも、コメントの中の引用でも同じく
+  // 「後で」が選ばれている。
+  test("on a quote taken by 返信, and on a quote in a comment sent: 後で is chosen", async () => {
+    const prompt = commentsPromptText([{ comment: "c0001", body: "一つ目のコメントの本文" }]);
+    const { root, timers } = await open(
+      [...rows(), jsonl(userContentRow(prompt, { uuid: uuidOf("u", 2) }))],
+      [comment({ cid: "c0001", body: "一つ目のコメントの本文", status: "delivered" })],
+    );
+    await choose(timers, quotableOf(root, ANSWER_UUID), "状態ファイル");
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    expect(quoteWritten(root)).toBe("状態ファイル");
+    expect(chosenSide(root)).toBe("後で");
+    const body = instanceOf(
+      root.querySelector(".tl-bubble-comment .tl-comment-body"),
+      HTMLElement,
+      "the comment's text",
+    );
+    await choose(timers, body, "コメント");
+    await act(() => instanceOf(inputTab(root, "comment"), HTMLButtonElement, "the tab").click());
+    expect(quoteWritten(root)).toBe("コメント");
+    expect(chosenSide(root)).toBe("後で");
+  });
+
+  // 何を保証するか (DR-0062 §3): 吹き出し全体へのコメントは「送る」が選ばれていて、
+  // そのまま実行すると保存してから送る。
+  test("on a whole bubble: 送る is chosen, and running it keeps the comment and sends it", async () => {
+    const { root, adds, sends, timers } = await open(rows());
+    await timers.run();
+    await act(() => replyOf(root, ANSWER_UUID).click());
+    expect(quoteWritten(root)).toBeUndefined();
+    expect(chosenSide(root)).toBe("送る");
+    await save(root, "全体へ");
+    expect(adds).toHaveLength(1);
+    expect(sends).toEqual([
+      [{ kind: "comment", cid: "c9999", seen_updated_at: "2030-01-01T00:00:00.000Z" }],
+    ]);
+  });
+
+  // 何を保証するか (DR-0062 §3): 引用へのコメントでも「送る」を選び直せば、保存してから送る。
+  test("on a quote with 送る chosen over 後で: the comment is kept and sent", async () => {
+    const { root, adds, sends, timers } = await open(rows());
+    await choose(timers, quotableOf(root, ANSWER_UUID), "状態ファイル");
+    await act(() => inputFab(root).click());
+    await act(() =>
+      instanceOf(
+        inputPanel(root).querySelector(".send-split-now"),
+        HTMLButtonElement,
+        "送る",
+      ).click(),
+    );
+    expect(chosenSide(root)).toBe("送る");
+    await save(root, "どこの?");
+    expect(adds.map((add) => add.anchor)).toEqual([QUOTE]);
+    expect(sends).toHaveLength(1);
+  });
+});
+
+describe("a bubble's 返信 with a quote chosen (DR-0062 §3)", () => {
   // 何を保証するか (DR-0062 §3): 選択がその吹き出しの中にある時に「返信」を押すと、
   // FAB の 💬 から開いた時と同じ引用へのコメントを書く (同じ selection アンカー、同じ
   // 書いている途中のハイライト、吹き出しの縁は付けない)。選択は読むだけで書き換えない。

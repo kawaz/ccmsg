@@ -8,8 +8,10 @@
 // and the split button of btw, 後で and 送る: 送る keeps the comment and sends
 // it after everything stocked, 後で keeps it unsent (it waits in the 💬
 // filter), btw asks it of a fork now. ⌘+Enter (Ctrl+Enter) runs the chosen
-// side; with no text it closes the panel. The panel closes once the comment is kept (and, unless 後で, put in
-// the session or asked of a fork). Otherwise the box stays with the text and
+// side; with no text it closes the panel. A comment on a quote starts with
+// 後で chosen, one on the whole of a message or a comment with 送る. The panel
+// closes once the comment is kept (and, unless 後で, put in the session or
+// asked of a fork). Otherwise the box stays with the text and
 // says why: a refusal (nothing kept), a comment kept and not sent (it waits
 // in the 💬 filter), or no answer (it may be kept). The last two hold the
 // text they were asked with, so the same comment is not made twice.
@@ -47,7 +49,7 @@ import { SendSplitButton, type SendMode } from "./SendSplitButton.tsx";
 import { InputTextareaFrame, type InputBoxProps } from "./SessionInputFrame.tsx";
 import { clearTabDraft } from "./tab-drafts.ts";
 import { CommentWritingOn } from "./timeline/comments.tsx";
-import type { CommentWriting } from "./timeline/comment-context.ts";
+import { anchorsQuote, type CommentWriting } from "./timeline/comment-context.ts";
 import { useAttachmentInput } from "./useAttachmentInput.ts";
 import { useTabDraftBox } from "./useTabDraftBox.ts";
 
@@ -85,8 +87,11 @@ export function SessionInputCommentBox({
   const { text: body, attachments, edit } = box;
   // btw (DR-0062 §14) asks a fork now, not the session; 後で keeps the
   // comment unsent (it waits in the 💬 filter). A new btw is never kept
-  // unsent. A comment being changed starts with 後で.
-  const [mode, setMode] = useState<SendMode>(() => (changed === undefined ? "now" : "later"));
+  // unsent. A comment on a quote starts with 後で, as a comment being changed
+  // does; a comment on the whole of a message or of a comment starts with 送る.
+  const [mode, setMode] = useState<SendMode>(() =>
+    "comment" in writing || anchorsQuote(writing.anchor) ? "later" : "now",
+  );
   const [failure, setFailure] = useState<string | null>(null);
   // The text and files a comment was made with (or may have been, no answer
   // coming): not asked for again as they stand.

@@ -114,6 +114,16 @@ export function writtenAnchorOf(
   return writing.anchor;
 }
 
+/** Whether a comment on `anchor` is on a quote (text chosen in a Timeline
+ * item, in a file or in another comment), not on the whole of something. */
+export function anchorsQuote(anchor: WrittenAnchor): boolean {
+  return (
+    anchor.kind === "selection" ||
+    anchor.kind === "file" ||
+    (anchor.kind === "comment" && anchor.text !== undefined)
+  );
+}
+
 /** Takes the quote chosen inside the bubble whose region (comment-quotes.tsx
  * regionAround) is `region` for the input's comment tab, giving what to
  * write on (null: no quote chosen there). */

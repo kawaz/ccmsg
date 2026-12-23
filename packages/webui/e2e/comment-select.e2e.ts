@@ -4,7 +4,8 @@
 // 💬 once the selection settles; pressing it opens the session's input on its
 // comment tab, writing on the quote (its head shows the text chosen, and the
 // quote is painted in the bubble under a highlight of its own,
-// `ccmsg-comment-writing`, while it is written on); 後で keeps a
+// `ccmsg-comment-writing`, while it is written on). The split button starts
+// on 後で for a comment on a quote: running it keeps a
 // comment whose anchor is the quote (the row's uuid, the message's start, the
 // text chosen and the characters around it); and the bubble then shows the
 // quote highlighted, with a 💬 at the top right corner of its last line in a
@@ -218,10 +219,11 @@ for (const engine of BROWSERS) {
         ).toBe(false);
         const body = panel().getByRole("textbox", { name: "コメントの本文" });
         await body.fill("ここは?");
-        // 後で: kept unsent. The split button starts on 送る; pressing 後で
-        // chooses it, pressing it chosen keeps the comment.
-        await panel().getByRole("button", { name: "後で に切り替える" }).click();
-        await panel().getByRole("button", { name: "後で 溜める" }).click();
+        // On a quote 後で is chosen from the start: pressing it keeps the
+        // comment unsent.
+        const later = panel().getByRole("button", { name: "後で 溜める" });
+        expect(await later.getAttribute("aria-current")).toBe("true");
+        await later.click();
         await panel().waitFor({ state: "detached" });
 
         const kept = keptComments().find(
@@ -340,8 +342,10 @@ for (const engine of BROWSERS) {
         expect(await reply.getAttribute("aria-expanded")).toBe("false");
         const body = `返信から ${engine.name()}`;
         await panel().getByRole("textbox", { name: "コメントの本文" }).fill(body);
-        await panel().getByRole("button", { name: "後で に切り替える" }).click();
-        await panel().getByRole("button", { name: "後で 溜める" }).click();
+        // On a quote taken by 返信 too, 後で is chosen from the start.
+        const later = panel().getByRole("button", { name: "後で 溜める" });
+        expect(await later.getAttribute("aria-current")).toBe("true");
+        await later.click();
         await panel().waitFor({ state: "detached" });
         const kept = keptComments().find(
           (record) => record.author === "user" && record.body === body,
