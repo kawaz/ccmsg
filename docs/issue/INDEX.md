@@ -6,6 +6,7 @@
 | 2026-09-19 | idea | idea | [replace-chat-refs-with-quotes](./2026-09-19-replace-chat-refs-with-quotes.md) | ccmsg room/メッセージ参照を引用形式に置き換える |  |
 | 2026-07-10 | design | idea | [webrtc-datachannel-transport](./2026-07-10-webrtc-datachannel-transport.md) | WebRTC DataChannel transport 構想 |  |
 | 2026-07-10 | design | idea | [webui-bun-fullstack-serving](./2026-07-10-webui-bun-fullstack-serving.md) | Bun 1.3 fullstack 機能への webui 配信経路置換検討 |  |
+| 2026-12-23 | bug | open | [btw-e2e-fails-on-fork-answer-wait](./2026-12-23-btw-e2e-fails-on-fork-answer-wait.md) | btw.e2e.ts が fork の応答待ちでタイムアウトし、全件失敗する |  |
 | 2026-12-18 | bug | open | [event-samples-daemon-start-test-times-out-in-full-run](./2026-12-18-event-samples-daemon-start-test-times-out-in-full-run.md) | event-samples の daemon 起動テストが、全テスト実行で 1 回タイムアウトした |  |
 | 2026-12-17 | task | open | [rewrite-paraphrased-terms-across-docs-and-strings](./2026-12-17-rewrite-paraphrased-terms-across-docs-and-strings.md) | ドキュメント・tool の説明・メッセージの文字列で、術語を日常語に言い直している箇所をリポジトリ全体で直す |  |
 | 2026-12-15 | bug | open | [gone-sessions-test-leaves-temp-dir](./2026-12-15-gone-sessions-test-leaves-temp-dir.md) | テストの一時ディレクトリが、全テスト実行でまれに削除されずに残る (gone- は修正済み、pi- は原因未特定) |  |
