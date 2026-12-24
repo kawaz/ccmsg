@@ -28,7 +28,7 @@ resume は prompt を与えなければ request を 1 度も送らないため�
 | 情報 | 取れる所 | 注記 |
 |---|---|---|
 | セッションの module の版 | module の名乗り (`module_hello` の `ccmsg_version`、plugin の `package.json` の `version`) | daemon は名乗りの版を `SessionEntry.ccmsgVersion` に入れるが、この値は「その sid の最後の hello」であり、セッションの Bash から実行した `ccmsg` CLI (PATH ランチャー経由で、その config dir に入っている最新の版) の hello で上書きされる。本 DR で run の記録 (`sidecar-runs.ts` の `ccmsgVersion`) に名乗りの版を持たせた (§7) |
-| 入っている最新の module の版 | `<config dir>/plugins/installed_plugins.json` の `plugins["ccmsg-v1@ccmsg-v1"]` の user scope の `version` | PATH ランチャー (`packages/cli/path-launcher.sh`) と同じ読み方。config dir ごとに違いうる |
+| 入っている最新の module の版 | `<config dir>/plugins/installed_plugins.json` の `plugins["ccmsg-v1@ccmsg-v1"]` の user scope の `version` | PATH ランチャー (`packages/cli/path-launcher.sh`) と同じ読み方。config dir ごとに違いうる。キーは daemon 自身の plugin 名 (`CCMSG_PLUGIN_KEY`、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3) |
 | セッションの Claude Code の版 | `sessions/<pid>.json` の `version` (agents の poll の行 `AgentInfo.version`) | プロセスごと。resume した新しいプロセスはそのプロセスの版を書く |
 | 入っている最新の Claude Code の版 | `claude --version` (daemon の PATH)。daemon の `claudeVersion` は `claude_update` の後にしか持たず、メモリのみ ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §5.3・§6) | DR-0043 §5.3 の表示は「最後に起動したセッションの版」と `claude_update` の観測の新しい方 |
 | 最後の `turn.complete` | module の facts の `turn` (`{ state, since }`) | `idle` の `since` は、本体の `turn.complete` の時刻に加えて、`session.start` (起動と module の読み込み直し) と `/clear`・`/resume` でも更新される (`hooks/bus.ts`、`hooks/session-facts.ts` の `sessionBegan`)。daemon は名乗りごとに `session.facts` を依頼するため、daemon の再起動の後も module の値が戻る。module の無いセッションには facts が無い |

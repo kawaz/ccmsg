@@ -104,12 +104,13 @@ async function subscribedUser(ctx: InProcessDaemon): Promise<TestClient> {
   return u;
 }
 
-/** A row of a session's conversation, an assistant turn that calls permit,
- * as its module pushes it (`e.message`). */
+/** A row of a session's conversation, an assistant turn that calls permit
+ * (under the name `tool`, this plugin's own unless told), as its module
+ * pushes it (`e.message`). */
 function permitRow(
   input: JsonObject,
   id: string,
-  fields: { uuid?: string; agent_id?: string } = {},
+  fields: { uuid?: string; agent_id?: string; tool?: string } = {},
 ): TranscriptPushRow {
   return {
     uuid: fields.uuid ?? crypto.randomUUID(),
@@ -118,7 +119,7 @@ function permitRow(
     message: {
       type: "assistant",
       role: "assistant",
-      content: [toolUseBlock(CCMSG_TOOLS.permit, input, id)],
+      content: [toolUseBlock(fields.tool ?? CCMSG_TOOLS.permit, input, id)],
     },
   };
 }
@@ -129,7 +130,7 @@ async function pushPermit(
   session: TestClient,
   input: JsonObject,
   id: string,
-  fields: { uuid?: string; agent_id?: string } = {},
+  fields: { uuid?: string; agent_id?: string; tool?: string } = {},
 ): Promise<void> {
   await session.requestOk({ op: "transcript_push", rows: [permitRow(input, id, fields)] });
 }
@@ -317,6 +318,21 @@ describe("permit: the daemon speaks the pushed permit calls", () => {
     });
   });
 
+  // 何を保証するか: plugin 名が `ccmsg-v1` でも `ccmsg` でも permit の voice を読み
+  // 上げ、他の plugin の permit は読み上げない。
+  test("speaks a call under either name of the plugin, and no other plugin's", async () => {
+    await withSpeakingDaemon(async (ctx, speeches) => {
+      const s = await sessionConn(ctx, SID_A);
+      for (const plugin of ["ccmsg-v1", "ccmsg", "other"]) {
+        await pushPermit(s, { ...REQUEST, voice: plugin }, `toolu_${plugin}`, {
+          tool: `mcp__${plugin}__permit`,
+        });
+      }
+      expect((await speeches()).map((speech) => speech.text)).toEqual(["ccmsg-v1", "ccmsg"]);
+      s.close();
+    });
+  });
+
   // 何を保証するか: 追いつき (live になった時のファイルの頭からの読み) で見た
   // 呼び出しは古い行なので読み上げない。同じ行が読み済みの後に同じ uuid で
   // もう一度 push されても読み上げない。
@@ -422,6 +438,37 @@ describe("permit: the requests in a live session's transcript", () => {
         "toolu_waiting",
       ]);
       u.close();
+      s.close();
+    } finally {
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
+  // 何を保証するか: 1 つの daemon が plugin 名 `ccmsg-v1` と `ccmsg` のセッションを
+  // 受け持つので、permit はどちらの名前の呼び出しでも依頼として記録に載る。他の
+  // plugin の permit は依頼にならない。
+  test("a call under either name of the plugin is a request, and no other plugin's", async () => {
+    const ctx = await startInProcessDaemon();
+    try {
+      const file = path.join(tmpDir("permit-names-"), `${SID_A}.jsonl`);
+      fs.writeFileSync(file, "");
+      const s = await liveSessionConn(ctx, SID_A, { transcript_path: file });
+      for (const plugin of ["ccmsg-v1", "ccmsg", "other"]) {
+        await appendPushed(
+          s,
+          file,
+          permitLines(
+            `toolu_${plugin}`,
+            { blocked: "x", commands: [{ command: "git push" }] },
+            { tool: `mcp__${plugin}__permit`, timestamp: new Date().toISOString() },
+          ),
+        );
+      }
+      expect(
+        unreadPermits(ctx.daemon.permits)
+          .map((p) => p.tool_use_id)
+          .sort(),
+      ).toEqual(["toolu_ccmsg", "toolu_ccmsg-v1"]);
       s.close();
     } finally {
       await stopInProcessDaemon(ctx);

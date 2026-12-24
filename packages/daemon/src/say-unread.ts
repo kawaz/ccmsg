@@ -26,6 +26,7 @@ import {
   isKnownContentBlock,
   isKnownTranscriptRow,
   jsonText,
+  mayCallCcmsgTool,
   parseWith,
   TranscriptRowLineSchema,
   type AgentSay,
@@ -341,7 +342,7 @@ function saysOfLine(
   line: string,
   thread: "main" | "agent" = "main",
 ): { id: string; ts: string; text: string }[] {
-  if (!line.includes('"mcp__ccmsg-v1__say"')) return [];
+  if (!mayCallCcmsgTool(line, "say")) return [];
   const read = parseWith(TranscriptRowLineSchema, line);
   if (!read.ok) return [];
   const row = read.value;

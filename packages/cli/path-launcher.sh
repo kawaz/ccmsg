@@ -2,7 +2,7 @@
 # ccmsg PATH launcher (just install-launcher)
 #
 # The `ccmsg` to put on PATH (`just install-launcher` copies this file there).
-# Each run reads which version of the ccmsg-v1 plugin Claude Code has installed
+# Each run reads which version of the ccmsg plugin Claude Code has installed
 # and execs that version's `bin/ccmsg`, so a plugin update needs nothing done to
 # PATH (DR-0032 §2.2-4). It runs without bun; the launcher it hands over to
 # needs bun and says so itself.
@@ -12,8 +12,12 @@
 # one the CLI itself falls back to. Nothing scans `~/.claude*` for another one.
 #
 # The plugin record is `<config dir>/plugins/installed_plugins.json`, Claude
-# Code's own: `plugins["ccmsg-v1@ccmsg-v1"]` lists the installs, and the
-# user-scope one's `installPath` is the version's directory in the plugin cache.
+# Code's own: `plugins["$plugin"]` lists the installs, and the user-scope
+# one's `installPath` is the version's directory in the plugin cache.
+#
+# This file is copied out of the repository and runs alone, so it spells the
+# plugin's key itself (packages/protocol/src/peer-tools.ts CCMSG_PLUGIN_KEY;
+# plugin-name.test.ts holds the two together).
 
 plugin=ccmsg-v1@ccmsg-v1
 config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}

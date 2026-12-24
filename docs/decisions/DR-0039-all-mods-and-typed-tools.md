@@ -102,6 +102,15 @@ module が `session.start` で `$.tool.register` により 6 つの typed tool �
 - **daemon 通信とタイムアウト予算**: `send` / `peers` / `launch` / `permit` / `comment_reply` は中継プロセスの接続 ([DR-0071](./DR-0071-module-pipe-connection.md)) で daemon へ依頼する。hook の 10 秒予算内に収めるため、daemon は 8 秒 (`TOOL_REPLY_WAIT_MS`) 以内に応答し、module は 9 秒を上限に待機する (DR-0071 Q12)。時計待ち (`$.clock.sleep`) は使わない。タイムアウト時は「確かめられなかった」旨を返し、daemon の送信記録を正本とする
 - **skill (`SKILL.md`)**: tool フルネーム一覧と 1 行の使い所、および tool 呼び出し前に知るべき規約 (届いた封筒への返信方法、返信不要な知らせ、`ccmsg:<session_id> から:` 印の読み方、コメント JSON 行と `comment_reply`、図の書き方) のみを記す (kawaz 2026-11-26、2026-11-30)
 
+#### plugin 名の持ち方 (2026-12-24)
+
+Claude Code は tool の完全名を `mcp__<plugin 名>__<tool 名>` で作る。plugin 名が `ccmsg-v1` のセッションと `ccmsg` のセッションは 1 つの daemon と webui を共有し、過去の会話の transcript には呼ばれた時の名前の呼び出しが残る。そのため、読む側が受け付ける名前と、この plugin 自身の名前を分けて持つ。どちらも `packages/protocol/src/peer-tools.ts` に置く。
+
+- **読む側 (`CCMSG_PLUGIN_NAMES`)**: transcript の `tool_use` を ccmsg の tool と見分ける箇所 (daemon の発声・未読・許可依頼、webui の表示、dump) は、`isCcmsgTool(name, tool)` (完全名の照合) と `mayCallCcmsgTool(line, tool)` (jsonl の行をパースする前の絞り込み) を通し、受け付ける plugin 名のどれでも同じに扱う
+- **自分の名前 (`CCMSG_PLUGIN`)**: tool の完全名 (`CCMSG_TOOLS`)、skill 名 (`CCMSG_SKILL`)、`installed_plugins.json` のキー (`CCMSG_PLUGIN_KEY`) はここから導く。`CCMSG_PLUGIN_NAMES` に含まれることは型で検査する
+- **hook の matcher はマクロでリテラルに展開する**: `claude plugin validate` は bundle を静的に読み、matcher の tool 名がリテラルでないと `tool.call{tool=?}` と報告する (Claude Code 2.1.358 で確認)。`hooks/own-tool-name.ts` を Bun のマクロとして import し、bundle には完全名の文字列を入れる
+- **import できないファイル**: manifest (`plugin.json`・`marketplace.json`・`package.json`)、`packages/cli/path-launcher.sh`、`skills/ccmsg/SKILL.md`、README は名前を直書きする。`packages/protocol/test/plugin-name.test.ts` が `CCMSG_PLUGIN` との一致を検査し、名前を変えた時に直す箇所の一覧を兼ねる。`justfile` は `plugin.json` の `name` を読む
+
 #### mods の tool の作り方
 
 mods で ccmsg 専用 tool を設計する規約 (kawaz 2026-10-25、2026-11-26、2026-11-30)。ccmsg の tool は汎用発見性不要のため deferred 登録し、description と input schema を以下のように分離する。

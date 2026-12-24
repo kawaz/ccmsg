@@ -17,6 +17,7 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  CCMSG_PLUGIN_KEY,
   parseWith,
   TranscriptRowLineSchema,
   type JsonObject,
@@ -114,18 +115,18 @@ describe("versions (DR-0079 §7)", () => {
       version: 2,
       plugins: {
         "other@other": [{ scope: "user", version: "9.9.9" }],
-        "ccmsg-v1@ccmsg-v1": [
+        [CCMSG_PLUGIN_KEY]: [
           { scope: "project", version: "0.600.0" },
           { scope: "user", version: "0.518.0", installPath: "/cache/0.518.0" },
         ],
       },
     });
     expect(await readInstalledModuleVersion(dir)).toBe("0.518.0");
-    write({ plugins: { "ccmsg-v1@ccmsg-v1": [{ scope: "project", version: "0.600.0" }] } });
+    write({ plugins: { [CCMSG_PLUGIN_KEY]: [{ scope: "project", version: "0.600.0" }] } });
     expect(await readInstalledModuleVersion(dir)).toBeUndefined();
     write("{ not json");
     expect(await readInstalledModuleVersion(dir)).toBeUndefined();
-    write({ plugins: { "ccmsg-v1@ccmsg-v1": [{ scope: "user", version: "next" }] } });
+    write({ plugins: { [CCMSG_PLUGIN_KEY]: [{ scope: "user", version: "next" }] } });
     expect(await readInstalledModuleVersion(dir)).toBeUndefined();
   });
 

@@ -8,6 +8,7 @@
 // Written in Japanese, as the skill and the tools' results are: the agent
 // reads ccmsg's texts in one language.
 import { NOTHING_TO_REPLY_TEXT } from "@ccmsg/protocol/nothing-to-reply";
+import { CCMSG_SKILL, CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
 
 export const SEND_DESCRIPTION = [
   "別の Claude Code セッションにメッセージを送る。",
@@ -17,7 +18,7 @@ export const SEND_DESCRIPTION = [
   "- 宛先は `session_id`、本文は `text` に指定する（どちらも空文字は不可）",
   "- 配送先は指定した `session_id` のみ。複数セッションに送る場合は相手ごとに呼び出す（自分自身には届かない）",
   "- 相手の `CLAUDE_CONFIG_DIR` が異なっていても配送できる",
-  "- 相手の `session_id` が不明な場合は、先に `mcp__ccmsg-v1__peers` で調べる",
+  `- 相手の \`session_id\` が不明な場合は、先に \`${CCMSG_TOOLS.peers}\` で調べる`,
   '- 受信した `<cross-session-message from="ccmsg:<session_id>">` への返信は `SendMessage` ではなく本 tool を使い、`session_id` に `ccmsg:` 以降の id を指定する',
   "- `agent_id` を指定すると、宛先セッション配下の subagent / teammate へ本文先頭に `ccmsg:<送信元 session_id> から:` を付けて配送する（自セッションの agent にも配送可能）。通常の subagent 連絡には `SendMessage` を使い、`agent_id` は別セッションから引き継ぎ済み worker へ連絡する場面など `SendMessage` が使えない場合に限る（reference の `session-state/handoff`）",
   "  - 実行中・待機中のいずれにも届く。待機中 teammate は起床し、終了済み subagent は続きから再開する。実行中 teammate は現在の turn 完了後に読む",
@@ -29,7 +30,7 @@ export const SEND_DESCRIPTION = [
 ].join("\n");
 
 export const PEERS_DESCRIPTION = [
-  "`mcp__ccmsg-v1__send` で送信可能なセッション一覧を取得する。`{}` で全件、`cwd_prefix`（前方一致）で絞り込める。",
+  `\`${CCMSG_TOOLS.send}\` で送信可能なセッション一覧を取得する。\`{}\` で全件、\`cwd_prefix\`（前方一致）で絞り込める。`,
   "",
   '例: { "cwd_prefix": "/path/to/repo/" }',
   "",
@@ -72,7 +73,7 @@ export const SESSION_DESCRIPTION = [
   "",
   "結果:",
   "",
-  "- `launch` / `continue` / `resume`: 起動コマンドの `{ session_id?, exit_code, stdout, stderr }`。`session_id` は `launch` で `exit_code: 0` の場合のみ返る。`exit_code: 0` は起動コマンドの正常終了であり、セッションの起動完了までは保証しない。`mcp__ccmsg-v1__peers` に現れたことを確かめてから起動したと報告する。0 以外は起動失敗（理由は `stderr`）",
+  `- \`launch\` / \`continue\` / \`resume\`: 起動コマンドの \`{ session_id?, exit_code, stdout, stderr }\`。\`session_id\` は \`launch\` で \`exit_code: 0\` の場合のみ返る。\`exit_code: 0\` は起動コマンドの正常終了であり、セッションの起動完了までは保証しない。\`${CCMSG_TOOLS.peers}\` に現れたことを確かめてから起動したと報告する。0 以外は起動失敗（理由は \`stderr\`）`,
   "- `restart`: `{ restarted: true, session_id, exit_code, stdout, stderr }`。`exit_code` が 0 以外なら、止めたが開き直していない",
   "- `stop`: `{ terminated }`。`false` は信号を送ったが止まったことを確かめられなかったことを示す（強制終了するかはユーザに委ねる）",
   "- 長引いた場合は「まだ終わっていない」と返り、終わった時に結果がこの会話へ届く（subagent からの呼び出しならその subagent へ）。待つ間に呼び直さない",
@@ -109,7 +110,7 @@ export const PERMIT_DESCRIPTION = [
 ].join("\n");
 
 export const COMMENT_REPLY_DESCRIPTION = [
-  'ユーザのコメントに返信する。コメントはユーザ入力内に `{"comment":"<cid>",…}` の 1 行 JSON として届く（書式は skill `ccmsg-v1:ccmsg` を参照）。コメント 1 件につき本 tool を 1 回呼ぶ。',
+  `ユーザのコメントに返信する。コメントはユーザ入力内に \`{"comment":"<cid>",…}\` の 1 行 JSON として届く（書式は skill \`${CCMSG_SKILL}\` を参照）。コメント 1 件につき本 tool を 1 回呼ぶ。`,
   "",
   '例: { "cid": "c7k2p", "body": "<返信本文 (Markdown)>" }',
   "",

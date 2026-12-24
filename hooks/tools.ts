@@ -64,6 +64,7 @@ import {
   SESSION_DESCRIPTION,
   WATCH_DESCRIPTION,
 } from "./tool-descriptions.ts";
+import { ownToolName } from "./own-tool-name.ts" with { type: "macro" };
 import { toolInputSchemas } from "./tool-input-schemas.ts" with { type: "macro" };
 import { type WatchHost, watchTool } from "./watch.ts";
 
@@ -490,21 +491,21 @@ export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHo
   // The tools answer without `next`, which would only reach core's "no
   // tool.call hook answered". A handler settles every failure as a text; the
   // `.catch` answers one that overran its budget the same way.
-  on("tool.call", { tool: "mcp__ccmsg-v1__send" }, async ($, e) => ({
+  on("tool.call", { tool: ownToolName("send") }, async ($, e) => ({
     result: await sendTool($, state, e),
   })).catch(async () => ({
     result: `ccmsg の send が途中で止まり、届いたか確かめられなかった。${UNCONFIRMED_ADVICE}`,
   }));
-  on("tool.call", { tool: "mcp__ccmsg-v1__say" }, async (_$, e) => ({ result: sayTool(e) }));
-  on("tool.call", { tool: "mcp__ccmsg-v1__peers" }, async ($, e) => ({
+  on("tool.call", { tool: ownToolName("say") }, async (_$, e) => ({ result: sayTool(e) }));
+  on("tool.call", { tool: ownToolName("peers") }, async ($, e) => ({
     result: await peersTool($, state, e),
   })).catch(async () => ({ result: "ccmsg の peers が途中で止まり、一覧を返せなかった" }));
-  on("tool.call", { tool: "mcp__ccmsg-v1__permit" }, async ($, e) => ({
+  on("tool.call", { tool: ownToolName("permit") }, async ($, e) => ({
     result: await permitTool($, state, e),
   })).catch(async () => ({
     result: "ccmsg の permit が途中で止まり、許可依頼が出たか確かめられなかった",
   }));
-  on("tool.call", { tool: "mcp__ccmsg-v1__comment_reply" }, async ($, e) => ({
+  on("tool.call", { tool: ownToolName("comment_reply") }, async ($, e) => ({
     result: await commentReplyTool($, state, e),
   })).catch(async () => ({
     result: `ccmsg の comment_reply が途中で止まり、返信を記録したか確かめられなかった。${COMMENT_REPLY_UNCONFIRMED}`,
@@ -512,7 +513,7 @@ export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHo
   // session is answered once the call went through permission (DR-0078):
   // it starts sessions and stops or restarts others, so the person, or in
   // auto mode the classifier reading the call, decides each call.
-  on("tool.run", { tool: "mcp__ccmsg-v1__session" }, async ($, e) => ({
+  on("tool.run", { tool: ownToolName("session") }, async ($, e) => ({
     result: await sessionTool($, state, e),
   })).catch(async () => ({
     result: "ccmsg の session が途中で止まり、済んだか確かめられなかった。`peers` で確かめる",
@@ -520,7 +521,7 @@ export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHo
   // agy is answered once the call went through permission (DR-0066 §11,
   // K12), as session is; permission never sees send, say, peers, permit and
   // comment_reply (C1).
-  on("tool.run", { tool: "mcp__ccmsg-v1__agy" }, async ($, e) => ({
+  on("tool.run", { tool: ownToolName("agy") }, async ($, e) => ({
     result: await agyTool($, state, e),
   })).catch(async () => ({
     result:
@@ -528,7 +529,7 @@ export function registerToolCalls(on: On, state: ForkState & PipeState & WatchHo
   }));
   // watch goes through permission as agy does (DR-0077 §14, WT-Q9): its
   // `cmd` is a command the agent has run.
-  on("tool.run", { tool: "mcp__ccmsg-v1__watch" }, async ($, e) => ({
+  on("tool.run", { tool: ownToolName("watch") }, async ($, e) => ({
     result: await watchTool($, state, e),
   })).catch(async () => ({
     result:

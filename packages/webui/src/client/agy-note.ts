@@ -7,7 +7,7 @@ import * as v from "valibot";
 import {
   AgyResultViewSchema,
   agyMark,
-  CCMSG_TOOLS,
+  isCcmsgTool,
   type JsonObject,
   jsonText,
   parseWith,
@@ -38,7 +38,7 @@ export interface AgyRunCall {
 /** The run a tool call makes, or null when the call is not the `agy` tool's
  * run (its status and abort, another tool, an input that does not read). */
 export function agyRunCall(name: string, input: JsonObject): AgyRunCall | null {
-  if (name !== CCMSG_TOOLS.agy) return null;
+  if (!isCcmsgTool(name, "agy")) return null;
   const read = parseWith(AgyRunInputSchema, input);
   if (!read.ok) return null;
   return {

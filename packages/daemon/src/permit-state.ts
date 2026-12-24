@@ -27,12 +27,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
 import {
-  CCMSG_TOOLS,
   ccmsgPermitCall,
   isBashCommandOf,
   isKnownContentBlock,
   isKnownTranscriptRow,
   jsonText,
+  mayCallCcmsgTool,
   parseWith,
   permitRequestedBy,
   TranscriptRowLineSchema,
@@ -285,7 +285,7 @@ function permitPairing(
   };
   return {
     take(line) {
-      const mayCall = line.includes(`"${CCMSG_TOOLS.permit}"`);
+      const mayCall = mayCallCcmsgTool(line, "permit");
       const mayAnswer = calls.size > 0 && line.includes('"tool_result"');
       const mayRun = running.size > 0 && line.includes("<bash-input>");
       if (!mayCall && !mayAnswer && !mayRun) return NOTHING_TAKEN;

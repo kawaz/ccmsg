@@ -27,10 +27,11 @@
 //   3. PushNotification: a tool_use `{name:"PushNotification", input:{message}}`,
 //      its input read where the call is known to be one.
 //   4. sent through the hooks module's `send` tool (DR-0039 §3): a tool_use
-//      `{name: CCMSG_TOOLS.send, input:{session_id?, cwd?, name?, pid?, text}}`,
-//      paired with its tool_result, which peer-tools-text.ts reads back.
+//      `{name, input:{session_id?, cwd?, name?, pid?, text}}`, the name `send`'s
+//      under any of the plugin's names (isCcmsgTool), paired with its
+//      tool_result, which peer-tools-text.ts reads back.
 //   5. said through the hooks module's `say` tool (DR-0045 §7): a tool_use
-//      `{name: CCMSG_TOOLS.say, input:{text}}`. The daemon speaks it and holds
+//      `{name, input:{text}}`, named the same way. The daemon speaks it and holds
 //      whether the person has read it, by the tool_use's id.
 //
 // String work over the transcript rows' schemas, importing nothing but valibot
@@ -41,7 +42,7 @@ import { DIRECT_ADDRESS_PREFIX } from "./ccmsg-address.ts";
 import { type JsonObject, JsonValueSchema } from "./json-value.ts";
 import { JsonTextSchema, parseWith } from "./parse.ts";
 import { CommentReplyToolInputSchema, commentReplyRecorded } from "./comment-reply.ts";
-import { CCMSG_TOOLS, SayToolInputSchema } from "./peer-tools.ts";
+import { isCcmsgTool, SayToolInputSchema } from "./peer-tools.ts";
 import {
   PERMIT_REQUESTED_TEXT,
   PermitCallInputSchema,
@@ -540,7 +541,7 @@ export function pushNotificationText(name: string, input: JsonObject): string | 
  * it), or null for any other tool, or a call whose input is not the tool's
  * (the module refused it, and nothing was said). */
 export function ccmsgSayText(name: string, input: JsonObject): string | null {
-  if (name !== CCMSG_TOOLS.say) return null;
+  if (!isCcmsgTool(name, "say")) return null;
   const read = parseWith(SayToolInputSchema, input);
   return read.ok ? read.value.text : null;
 }
@@ -550,7 +551,7 @@ export function ccmsgSayText(name: string, input: JsonObject): string | null {
  * other tool, and for a call whose input is not the tool's: the module
  * refused it, and no request went out. */
 export function ccmsgPermitVoice(name: string, input: JsonObject): string | null {
-  if (name !== CCMSG_TOOLS.permit) return null;
+  if (!isCcmsgTool(name, "permit")) return null;
   const read = parseWith(PermitToolInputSchema, input);
   return read.ok ? read.value.voice : null;
 }
@@ -560,7 +561,7 @@ export function ccmsgPermitVoice(name: string, input: JsonObject): string | null
  * whose input carries no `blocked`. Whether the call made a request is its
  * result's (permitRequested). */
 export function ccmsgPermitCall(name: string, input: JsonObject): PermitCall | null {
-  if (name !== CCMSG_TOOLS.permit) return null;
+  if (!isCcmsgTool(name, "permit")) return null;
   const read = parseWith(PermitCallInputSchema, input);
   if (!read.ok) return null;
   const call = read.value;
@@ -611,7 +612,7 @@ export function ccmsgCommentReply(
   input: JsonObject,
   result: { text: string; isError: boolean },
 ): { cid: string; reply_to: string; body: string } | null {
-  if (name !== CCMSG_TOOLS.comment_reply) return null;
+  if (!isCcmsgTool(name, "comment_reply")) return null;
   const read = parseWith(CommentReplyToolInputSchema, input);
   if (!read.ok) return null;
   const cid = commentReplyRecorded(result.text, result.isError);
@@ -631,7 +632,7 @@ export function ccmsgSendCall(
   name: string,
   input: JsonObject,
 ): { text: string; sessionId?: string } | null {
-  if (name !== CCMSG_TOOLS.send) return null;
+  if (!isCcmsgTool(name, "send")) return null;
   const read = parseWith(SendCallInputSchema, input);
   if (!read.ok) return null;
   const { text, session_id } = read.value;

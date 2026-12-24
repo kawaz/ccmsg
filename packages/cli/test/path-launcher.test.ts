@@ -1,14 +1,14 @@
 // PATH に置く launcher (packages/cli/path-launcher.sh) と、それを置く
 // `just install-launcher` の契約を、実物の sh / just を走らせて検証する。
 //
-// launcher の仕事は「Claude Code が今 install している ccmsg-v1 の版の bin/ccmsg に
+// launcher の仕事は「Claude Code が今 install している ccmsg の plugin の版の bin/ccmsg に
 // exec する」ことだけ。launchd のように plugin cache が PATH に乗らない所から
 // `ccmsg` を呼べるようにするためのもので、plugin の update で版ディレクトリが
 // 変わっても PATH 側に何もしなくて済むことが要件 (DR-0032 §2.2-4)。
 //
 // 何を保証するか:
 //   - 版は `<config dir>/plugins/installed_plugins.json` の
-//     `plugins["ccmsg-v1@ccmsg-v1"]` の user scope の `installPath` で決まる。cache に
+//     `plugins[CCMSG_PLUGIN_KEY]` の user scope の `installPath` で決まる。cache に
 //     並ぶ版ディレクトリの名前は見ない (名前から版を読むのは marketplace / plugin の
 //     改名で黙って壊れ、update 前の古い版も cache に残るため)
 //   - config dir は CLAUDE_CONFIG_DIR、未設定 (空を含む) なら Claude Code の既定の
@@ -28,13 +28,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { jsonText, parseWith } from "@ccmsg/protocol";
+import { CCMSG_PLUGIN, CCMSG_PLUGIN_KEY, jsonText, parseWith } from "@ccmsg/protocol";
 import * as v from "valibot";
 import { writeMockBin } from "../../testkit/src/mock-bin.ts";
 
 const LAUNCHER = fileURLToPath(new URL("../path-launcher.sh", import.meta.url));
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
-const PLUGIN = "ccmsg-v1@ccmsg-v1";
 
 /** The directory jq is in, for a PATH that has it and little else. */
 function jqDir(): string {
@@ -69,7 +68,7 @@ function makeFixture(): Fixture {
  * which version it is, then its arguments one per line, and exits 7 — a code
  * the launcher itself never uses, so seeing it proves the exec happened. */
 function cachedVersion(configDir: string, version: string): string {
-  const root = path.join(configDir, "plugins", "cache", "ccmsg-v1", "ccmsg-v1", version);
+  const root = path.join(configDir, "plugins", "cache", CCMSG_PLUGIN, CCMSG_PLUGIN, version);
   fs.mkdirSync(path.join(root, "bin"), { recursive: true });
   writeMockBin(
     path.join(root, "bin", "ccmsg"),
@@ -78,11 +77,11 @@ function cachedVersion(configDir: string, version: string): string {
   return root;
 }
 
-/** Write `configDir`'s plugin record with `entries` as the ccmsg-v1 installs. */
+/** Write `configDir`'s plugin record with `entries` as the ccmsg plugin's installs. */
 function record(configDir: string, entries: object[], others: Record<string, object[]> = {}): void {
   fs.writeFileSync(
     path.join(configDir, "plugins", "installed_plugins.json"),
-    JSON.stringify({ version: 2, plugins: { ...others, [PLUGIN]: entries } }, null, 2),
+    JSON.stringify({ version: 2, plugins: { ...others, [CCMSG_PLUGIN_KEY]: entries } }, null, 2),
   );
 }
 
@@ -225,14 +224,14 @@ describe("PATH launcher: 委譲先を決められない時", () => {
     }
   });
 
-  test("record に ccmsg-v1 の user scope の install が無い: install の command を示す", () => {
+  test("record に ccmsg の plugin の user scope の install が無い: install の command を示す", () => {
     const f = makeFixture();
     try {
       record(f.configDir, [], { "other@other": [userInstall("/x", "1.0.0")] });
       expectRefusal(
         launch(f, [], { CLAUDE_CONFIG_DIR: f.configDir }),
-        `${PLUGIN} is not installed in ${f.configDir}`,
-        `claude plugin install ${PLUGIN}`,
+        `${CCMSG_PLUGIN_KEY} is not installed in ${f.configDir}`,
+        `claude plugin install ${CCMSG_PLUGIN_KEY}`,
       );
     } finally {
       f.cleanup();
@@ -242,12 +241,12 @@ describe("PATH launcher: 委譲先を決められない時", () => {
   test("installPath に bin/ccmsg が無い (cache が消えた): 再 install を示す", () => {
     const f = makeFixture();
     try {
-      const gone = path.join(f.configDir, "plugins", "cache", "ccmsg-v1", "ccmsg-v1", "0.5.0");
+      const gone = path.join(f.configDir, "plugins", "cache", CCMSG_PLUGIN, CCMSG_PLUGIN, "0.5.0");
       record(f.configDir, [userInstall(gone, "0.5.0")]);
       expectRefusal(
         launch(f, [], { CLAUDE_CONFIG_DIR: f.configDir }),
         `${gone}/bin/ccmsg not found`,
-        `claude plugin install ${PLUGIN}`,
+        `claude plugin install ${CCMSG_PLUGIN_KEY}`,
       );
     } finally {
       f.cleanup();
@@ -256,7 +255,7 @@ describe("PATH launcher: 委譲先を決められない時", () => {
 
   test("record が JSON でない / record の形でない: ファイルを見るよう言う", () => {
     // 書きかけや壊れた record を「install されていない」と取り違えない。
-    for (const text of ["{ not json", "[]", '{"plugins": {"ccmsg-v1@ccmsg-v1": [1]}}']) {
+    for (const text of ["{ not json", "[]", `{"plugins": {"${CCMSG_PLUGIN_KEY}": [1]}}`]) {
       const f = makeFixture();
       try {
         fs.writeFileSync(path.join(f.configDir, "plugins", "installed_plugins.json"), text);

@@ -9,22 +9,58 @@ import * as v from "valibot";
 import { jsonText, type Output } from "./parse.ts";
 import { ErrorResponseSchema } from "./response-error.ts";
 
-/** The tools, as the model calls them: `mcp__<plugin>__<tool>`, the plugin's
- * name (plugin.json) the prefix. `session` starts, carries on, restarts and
- * stops sessions (DR-0078); its input is session-tool.ts's. `permit` asks the person for permission
+// --- the plugin's name, and the tools under it --------------------------------
+
+/** Every name ccmsg's plugin is installed under. Sessions of either name talk
+ * with one daemon and one webui, and a transcript keeps each call under the
+ * name it was made with, so whoever reads a call out of a transcript takes it
+ * under any of these (isCcmsgTool, mayCallCcmsgTool). */
+const CCMSG_PLUGIN_NAMES = ["ccmsg-v1", "ccmsg"] as const;
+
+/** This plugin's own name, which its code writes itself by: the names of its
+ * tools and skill, and its key in Claude Code's plugin record. The manifests
+ * and the files that cannot import this spell the name themselves, and
+ * plugin-name.test.ts holds each of them to this one. */
+export const CCMSG_PLUGIN = "ccmsg-v1" satisfies (typeof CCMSG_PLUGIN_NAMES)[number];
+
+/** The plugin's key in Claude Code's plugin record
+ * (`installed_plugins.json`), `<plugin>@<marketplace>`: its marketplace has
+ * the plugin's name. */
+export const CCMSG_PLUGIN_KEY = `${CCMSG_PLUGIN}@${CCMSG_PLUGIN}` as const;
+
+/** The plugin's skill (skills/ccmsg), as the model names it. */
+export const CCMSG_SKILL = `${CCMSG_PLUGIN}:ccmsg` as const;
+
+/** This plugin's tools, as the model calls them: `mcp__<plugin>__<tool>`.
+ * `session` starts, carries on, restarts and stops sessions (DR-0078); its
+ * input is session-tool.ts's. `permit` asks the person for permission
  * (DR-0040); its input is permit-request.ts's. `comment_reply` answers a
  * comment (DR-0062 §5); its input is comment-reply.ts's. */
 export const CCMSG_TOOLS = {
-  send: "mcp__ccmsg-v1__send",
-  say: "mcp__ccmsg-v1__say",
-  peers: "mcp__ccmsg-v1__peers",
-  session: "mcp__ccmsg-v1__session",
-  permit: "mcp__ccmsg-v1__permit",
-  comment_reply: "mcp__ccmsg-v1__comment_reply",
-  agy: "mcp__ccmsg-v1__agy",
-  watch: "mcp__ccmsg-v1__watch",
+  send: `mcp__${CCMSG_PLUGIN}__send`,
+  say: `mcp__${CCMSG_PLUGIN}__say`,
+  peers: `mcp__${CCMSG_PLUGIN}__peers`,
+  session: `mcp__${CCMSG_PLUGIN}__session`,
+  permit: `mcp__${CCMSG_PLUGIN}__permit`,
+  comment_reply: `mcp__${CCMSG_PLUGIN}__comment_reply`,
+  agy: `mcp__${CCMSG_PLUGIN}__agy`,
+  watch: `mcp__${CCMSG_PLUGIN}__watch`,
 } as const;
-export type CcmsgToolName = (typeof CCMSG_TOOLS)[keyof typeof CCMSG_TOOLS];
+/** A tool by the name it is registered under, without the plugin's. */
+export type CcmsgTool = keyof typeof CCMSG_TOOLS;
+export type CcmsgToolName = (typeof CCMSG_TOOLS)[CcmsgTool];
+
+/** Whether `name`, a tool_use's in a transcript, is ccmsg's `tool`, under any
+ * of the plugin's names. */
+export function isCcmsgTool(name: string, tool: CcmsgTool): boolean {
+  return CCMSG_PLUGIN_NAMES.some((plugin) => name === `mcp__${plugin}__${tool}`);
+}
+
+/** Cheap test of a raw jsonl line before it is parsed: true for any line that
+ * could hold a call of ccmsg's `tool`, under any of the plugin's names. */
+export function mayCallCcmsgTool(line: string, tool: CcmsgTool): boolean {
+  return CCMSG_PLUGIN_NAMES.some((plugin) => line.includes(`"mcp__${plugin}__${tool}"`));
+}
 
 // --- which sessions -----------------------------------------------------------
 

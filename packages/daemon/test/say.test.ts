@@ -465,6 +465,41 @@ describe("say: the daemon speaks the pushed say calls", () => {
     });
   });
 
+  // 何を保証するか: 1 つの daemon が plugin 名 `ccmsg-v1` と `ccmsg` のセッションを
+  // 受け持つので、say はどちらの名前の呼び出しでも、push で発声し、transcript の
+  // 行から未読に数える。他の plugin の say は発声せず、未読にも入らない。
+  test("speaks and counts as unread a call under either name of the plugin, and no other plugin's", async () => {
+    await withSpeakingDaemon(async (ctx, speeches, dir) => {
+      const file = path.join(dir, `${A}.jsonl`);
+      fs.writeFileSync(file, "");
+      const session = await liveSessionConn(ctx, A, { transcript_path: file });
+      for (const plugin of ["ccmsg-v1", "ccmsg", "other"]) {
+        const content = [toolUseBlock(`mcp__${plugin}__say`, { text: plugin }, `toolu_${plugin}`)];
+        const row = stampRows(
+          `${line(assistantContentRow(content, { timestamp: new Date().toISOString() }))}\n`,
+        );
+        fs.appendFileSync(file, row.text);
+        await session.requestOk({
+          op: "transcript_push",
+          rows: [
+            {
+              uuid: row.uuids[0] ?? "",
+              door: "response",
+              message: { type: "assistant", role: "assistant", content },
+            },
+          ],
+        });
+      }
+      await relaysCaughtUp(ctx.daemon.transcriptRelay);
+      expect((await speeches()).map((s) => s.text)).toEqual(["ccmsg-v1", "ccmsg"]);
+      expect(
+        unreadSays(ctx.daemon.sayUnread)
+          .map((s) => s.tool_use_id)
+          .sort(),
+      ).toEqual(["toolu_ccmsg", "toolu_ccmsg-v1"]);
+    });
+  });
+
   // 何を保証するか: 発声コマンドの入力の url は webui の URL の先頭 (ping の
   // webui_url) に続けて、main の say はその呼び出しの行の uuid の位置
   // (`/s/<sid>/timeline/<uuid>?seek=true`、TL がその行の say のバブルを選ぶ位置。

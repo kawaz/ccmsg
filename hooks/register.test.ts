@@ -12,7 +12,7 @@ import { stateDirOf, unknownOpRefusalMsg } from "@ccmsg/protocol/module-op";
 import { NOTHING_TO_REPLY_TEXT } from "@ccmsg/protocol/nothing-to-reply";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
 import { TOOL_REPLY_WAIT_MS } from "@ccmsg/protocol/module-op";
-import { CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
+import { CCMSG_PLUGIN, CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
 import { UNCONFIRMED_ADVICE } from "@ccmsg/protocol/peer-tools-text";
 import {
   PERMIT_ITEM_TEXT_MAX_LENGTH,
@@ -3117,8 +3117,8 @@ describe("a btw's fork (fork.ask, fork.stop)", () => {
     send(fake, ASK("f1", { key: "k1", prompt: "q" }));
     await spawnedFork(fake);
     const call = (agentId: string) =>
-      callTool(fake, "mcp__ccmsg-v1__comment_reply", {
-        tool: "mcp__ccmsg-v1__comment_reply",
+      callTool(fake, CCMSG_TOOLS.comment_reply, {
+        tool: CCMSG_TOOLS.comment_reply,
         tool_use_id: "toolu_1",
         cid: "c7k2p",
         body: "答え",
@@ -3145,7 +3145,7 @@ describe("a btw's fork (fork.ask, fork.stop)", () => {
         description: "ccmsg btw",
         type: "fork",
         status: "running",
-        spawnedBy: "ccmsg-v1",
+        spawnedBy: CCMSG_PLUGIN,
       },
       { id: "a-model", description: "ccmsg btw", type: "fork", status: "running" },
       {
@@ -3162,8 +3162,8 @@ describe("a btw's fork (fork.ask, fork.stop)", () => {
     expect(await passedOn(fake, REPORT("a-model", "completed", "answer"))).toBe(true);
     expect(await passedOn(fake, REPORT("a-gp", "completed", "answer"))).toBe(true);
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__comment_reply", {
-        tool: "mcp__ccmsg-v1__comment_reply",
+      await callTool(fake, CCMSG_TOOLS.comment_reply, {
+        tool: CCMSG_TOOLS.comment_reply,
         tool_use_id: "toolu_1",
         cid: "c7k2p",
         body: "答え",
@@ -3362,7 +3362,7 @@ describe("the subagents", () => {
   test("a btw's fork is not one of the subagents", async () => {
     const fake = fakeEngine();
     fake.agents.push(
-      { id: A, description: "ccmsg btw", type: "fork", status: "running", spawnedBy: "ccmsg-v1" },
+      { id: A, description: "ccmsg btw", type: "fork", status: "running", spawnedBy: CCMSG_PLUGIN },
       { id: B, description: "ccmsg btw", type: "fork", status: "running" },
     );
     await startedSession(fake);
@@ -3553,7 +3553,7 @@ describe("the guidance", () => {
     // Where to read how: a tool's description once ToolSearch loads it, the
     // skill for a message that came in.
     expect(GUIDANCE).toContain("ToolSearch");
-    expect(GUIDANCE).toContain("skill ccmsg-v1:ccmsg");
+    expect(GUIDANCE).toContain(`skill ${CCMSG_PLUGIN}:ccmsg`);
     // That the web UI draws figures and math, and that they are the agent's
     // to use.
     for (const word of ["`svg`", "`mermaid`", "`$…$`", "積極的に使って良い"]) {
@@ -3932,10 +3932,10 @@ describe("the ccmsg tools", () => {
       }),
     );
     const text = "long\nmessage `with` $chars";
-    const result = await callTool(fake, "mcp__ccmsg-v1__send", {
+    const result = await callTool(fake, CCMSG_TOOLS.send, {
       session_id: OTHER,
       text,
-      tool: "mcp__ccmsg-v1__send",
+      tool: CCMSG_TOOLS.send,
       tool_use_id: "toolu_1",
     });
     expect(fake.asked).toEqual([
@@ -3953,7 +3953,7 @@ describe("the ccmsg tools", () => {
         results: [{ sid: "c", outcome: "not_delivered", reason: "no_module" }],
       }),
     );
-    expect(await callTool(fake, "mcp__ccmsg-v1__send", { session_id: "c", text: "hi" })).toContain(
+    expect(await callTool(fake, CCMSG_TOOLS.send, { session_id: "c", text: "hi" })).toContain(
       "- session_id: c: 届かなかった。ccmsg の hooks module が動いていない",
     );
   });
@@ -3963,7 +3963,7 @@ describe("the ccmsg tools", () => {
     const fake = await daemonFake(
       replying({ ok: true, results: [{ sid: OTHER, outcome: "delivered" }] }),
     );
-    const result = await callTool(fake, "mcp__ccmsg-v1__send", {
+    const result = await callTool(fake, CCMSG_TOOLS.send, {
       session_id: OTHER,
       agent_id: "a1b2",
       text: "hi",
@@ -3973,7 +3973,7 @@ describe("the ccmsg tools", () => {
     ]);
     expect(result).toContain(`- session_id: ${OTHER}: 届いた`);
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, agent_id: "", text: "hi" }),
+      await callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER, agent_id: "", text: "hi" }),
     ).toContain("send の入力が形に合わない");
   });
 
@@ -3994,7 +3994,7 @@ describe("the ccmsg tools", () => {
         },
       };
       registerOn(fake);
-      await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
+      await callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER, text: "hi" });
       return looked.filter((p) => p.endsWith(".sock"));
     };
     expect(await looking({ HOME: "/h", CCMSG_STATE_DIR: "/s", XDG_STATE_HOME: "/x" })).toEqual([
@@ -4031,9 +4031,7 @@ describe("the ccmsg tools", () => {
       { session_id: OTHER, text: "  " },
       {},
     ]) {
-      expect(await callTool(fake, "mcp__ccmsg-v1__send", input)).toContain(
-        "send の入力が形に合わない",
-      );
+      expect(await callTool(fake, CCMSG_TOOLS.send, input)).toContain("send の入力が形に合わない");
     }
     expect(fake.asked).toEqual([]);
     expect(fake.runs).toEqual([]);
@@ -4071,16 +4069,16 @@ describe("the ccmsg tools", () => {
         results: [{ sid: fake0, outcome: "not_delivered", reason: "self" }],
       }),
     );
-    expect(
-      await callTool(fake, "mcp__ccmsg-v1__send", { session_id: fake0, text: "hi" }),
-    ).toContain("宛先の session_id が送り主自身なので、送っていない");
+    expect(await callTool(fake, CCMSG_TOOLS.send, { session_id: fake0, text: "hi" })).toContain(
+      "宛先の session_id が送り主自身なので、送っていない",
+    );
   });
 
   test("a send that reached no live session says so", async () => {
     const fake = await daemonFake(replying({ ok: true, results: [] }));
-    expect(
-      await callTool(fake, "mcp__ccmsg-v1__send", { session_id: fake0, text: "hi" }),
-    ).toContain("宛先の session_id の生きているセッションが無い");
+    expect(await callTool(fake, CCMSG_TOOLS.send, { session_id: fake0, text: "hi" })).toContain(
+      "宛先の session_id の生きているセッションが無い",
+    );
   });
 
   // Nothing went out when there was no daemon to send to, or the run was
@@ -4088,7 +4086,7 @@ describe("the ccmsg tools", () => {
   // pipe and got no reply may have reached someone (DR-0046 §6).
   test("a send with no daemon, one not reached yet, or one too old, was not sent; one with no reply is unconfirmed", async () => {
     const send = (fake: Fake) =>
-      callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
+      callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER, text: "hi" });
     expect(await send(await daemonFake(replying({}), { sockets: "none" }))).toBe(
       "ccmsg の daemon が居ないので、送っていない。daemon を起こす (`ccmsg daemon start`)",
     );
@@ -4128,7 +4126,7 @@ describe("the ccmsg tools", () => {
     const refusing = (code: string) =>
       daemonFake(replying({ ok: false, error: { code, msg: "the body is not JSON" } }));
     const send = async (fake: Promise<Fake>) =>
-      callTool(await fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" });
+      callTool(await fake, CCMSG_TOOLS.send, { session_id: OTHER, text: "hi" });
     expect(await send(refusing("invalid_args"))).toBe(
       "ccmsg の daemon が送信を断ったので、送っていない: the body is not JSON",
     );
@@ -4151,9 +4149,9 @@ describe("the ccmsg tools", () => {
         throw new Error("log broke");
       },
     };
-    expect(
-      await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER, text: "hi" }),
-    ).toContain("send が途中で止まり");
+    expect(await callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER, text: "hi" })).toContain(
+      "send が途中で止まり",
+    );
   });
 
   // 何を保証するか: say の tool は入力を検査して「読み上げを依頼した」と返す
@@ -4165,10 +4163,10 @@ describe("the ccmsg tools", () => {
       seen.push(argv);
       return { exitCode: 0, stdout: "", stderr: "" };
     });
-    expect(await callTool(fake, "mcp__ccmsg-v1__say", { text: "終わりました 3 件" })).toBe(
+    expect(await callTool(fake, CCMSG_TOOLS.say, { text: "終わりました 3 件" })).toBe(
       "読み上げを依頼した (daemon が読み上げ、webui に 🔔 で出る)",
     );
-    expect(await callTool(fake, "mcp__ccmsg-v1__say", {})).toContain("say の入力が形に合わない");
+    expect(await callTool(fake, CCMSG_TOOLS.say, {})).toContain("say の入力が形に合わない");
     expect(seen).toEqual([]);
   });
 
@@ -4183,7 +4181,7 @@ describe("the ccmsg tools", () => {
         ],
       }),
     );
-    const result = await callTool(fake, "mcp__ccmsg-v1__peers", { cwd_prefix: "/w/" });
+    const result = await callTool(fake, CCMSG_TOOLS.peers, { cwd_prefix: "/w/" });
     expect(fake.asked.map((a) => a.body)).toEqual([{ op: "peer_list", cwd_prefix: "/w/" }]);
     expect(fake.runs).toEqual([]);
     expect(result.split("\n")).toEqual([
@@ -4200,7 +4198,7 @@ describe("the ccmsg tools", () => {
   // with which op is the tool's description's to say and the handler's to
   // check, not the schema's.
   describe("session", () => {
-    const SESSION = "mcp__ccmsg-v1__session";
+    const SESSION = CCMSG_TOOLS.session;
     const TARGET = "cccccccc-0000-4000-8000-000000000003";
     const launched = {
       ok: true,
@@ -4546,12 +4544,12 @@ describe("the ccmsg tools", () => {
   // DR-0071 §6 stage 5): no ccmsg process is started for it.
   test("permit asks the daemon's permit_request on the pipe as the session and says it was asked", async () => {
     const fake = await daemonFake(replying(PERMIT_TAKEN));
-    const result = await callTool(fake, "mcp__ccmsg-v1__permit", {
+    const result = await callTool(fake, CCMSG_TOOLS.permit, {
       blocked: "`git push` が止められた",
       attachments: ["/w/policy.json"],
       commands: [{ command: "git push origin main", description: "main を公開する" }],
       voice: "push の許可をお願いします。",
-      tool: "mcp__ccmsg-v1__permit",
+      tool: CCMSG_TOOLS.permit,
       tool_use_id: "toolu_1",
     });
     expect(fake.asked).toEqual([
@@ -4582,7 +4580,7 @@ describe("the ccmsg tools", () => {
       commands: [{ command: "git push origin main" }],
       voice: "push の許可をお願いします。",
     };
-    expect(await callTool(fake, "mcp__ccmsg-v1__permit", permit)).toBe("許可依頼を出した");
+    expect(await callTool(fake, CCMSG_TOOLS.permit, permit)).toBe("許可依頼を出した");
     expect(permitsAsked(fake)).toEqual([{ op: "permit_request", permit }]);
   });
 
@@ -4601,11 +4599,11 @@ describe("the ccmsg tools", () => {
       ],
       voice: "deploy の許可をお願いします。",
     };
-    expect(await callTool(fake, "mcp__ccmsg-v1__permit", permit)).toBe("許可依頼を出した");
+    expect(await callTool(fake, CCMSG_TOOLS.permit, permit)).toBe("許可依頼を出した");
     expect(permitsAsked(fake)).toEqual([{ op: "permit_request", permit }]);
     for (const project_permissions of [[{ add: "Bash(a)", remove: "Bash(b)" }], [{}]]) {
       expect(
-        await callTool(fake, "mcp__ccmsg-v1__permit", { ...permit, project_permissions }),
+        await callTool(fake, CCMSG_TOOLS.permit, { ...permit, project_permissions }),
       ).toContain("permit の入力が形に合わない");
     }
     expect(permitsAsked(fake)).toHaveLength(1);
@@ -4634,7 +4632,7 @@ describe("the ccmsg tools", () => {
       },
       {},
     ]) {
-      expect(await callTool(fake, "mcp__ccmsg-v1__permit", input)).toContain(
+      expect(await callTool(fake, CCMSG_TOOLS.permit, input)).toContain(
         "permit の入力が形に合わない",
       );
     }
@@ -4647,7 +4645,7 @@ describe("the ccmsg tools", () => {
   test("a subagent's permit is refused, and nothing is asked", async () => {
     const fake = await daemonFake(replying(PERMIT_TAKEN));
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__permit", {
+      await callTool(fake, CCMSG_TOOLS.permit, {
         blocked: "x",
         commands: [{ command: "ls" }],
         agentId: "a1b2",
@@ -4661,7 +4659,7 @@ describe("the ccmsg tools", () => {
   test("a permit without a voice is refused, saying a voice is needed", async () => {
     const fake = await daemonFake(replying(PERMIT_TAKEN));
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__permit", {
+      await callTool(fake, CCMSG_TOOLS.permit, {
         blocked: "x",
         commands: [{ command: "ls" }],
       }),
@@ -4677,7 +4675,7 @@ describe("the ccmsg tools", () => {
     const limit = PERMIT_ITEM_TEXT_MAX_LENGTH;
     const voice = "ls の許可をお願いします。";
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__permit", {
+      await callTool(fake, CCMSG_TOOLS.permit, {
         blocked: "x",
         intents: ["あ".repeat(limit), "あ".repeat(limit + 1)],
         commands: [{ command: "ls", description: "い".repeat(limit + 5) }],
@@ -4692,7 +4690,7 @@ describe("the ccmsg tools", () => {
     );
     expect(permitsAsked(fake)).toEqual([]);
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__permit", {
+      await callTool(fake, CCMSG_TOOLS.permit, {
         blocked: "x",
         intents: ["あ".repeat(limit)],
         commands: [{ command: "echo ".repeat(limit), description: "い".repeat(limit) }],
@@ -4723,7 +4721,7 @@ describe("the ccmsg tools", () => {
       voice: base.voice,
     });
     for (const permission of permissions) {
-      expect(await callTool(fake, "mcp__ccmsg-v1__permit", permitOf(permission))).toBe(
+      expect(await callTool(fake, CCMSG_TOOLS.permit, permitOf(permission))).toBe(
         "許可依頼を出した",
       );
     }
@@ -4739,7 +4737,7 @@ describe("the ccmsg tools", () => {
     for (const code of ["invalid_args", "bad_request", "internal"]) {
       const fake = await daemonFake(replying({ ok: false, error: { code, msg } }));
       expect(
-        await callTool(fake, "mcp__ccmsg-v1__permit", {
+        await callTool(fake, CCMSG_TOOLS.permit, {
           blocked: "x",
           voice: "編集の許可をお願いします。",
           project_permissions: [{ add: "Edit(~/l/a.toml)" }, { add: "Read(~/l/b)" }],
@@ -4756,7 +4754,7 @@ describe("the ccmsg tools", () => {
   // (DR-0040 §4)。
   test("a permit with no daemon, one not reached yet, or one too old, was not asked; one with no reply is unconfirmed", async () => {
     const permit = (fake: Fake) =>
-      callTool(fake, "mcp__ccmsg-v1__permit", {
+      callTool(fake, CCMSG_TOOLS.permit, {
         blocked: "x",
         commands: [{ command: "ls" }],
         voice: "ls の許可をお願いします。",
@@ -4799,7 +4797,7 @@ describe("the ccmsg tools", () => {
   test("a permit waits for its reply within the tool's budget, then says it is unconfirmed", async () => {
     expect(PIPE_REPLY_WAIT_MS.permit_request).toBe(9_000);
     const silent = await daemonFake(async () => undefined);
-    const asking = callTool(silent, "mcp__ccmsg-v1__permit", {
+    const asking = callTool(silent, CCMSG_TOOLS.permit, {
       blocked: "x",
       commands: [{ command: "ls" }],
       voice: "ls の許可をお願いします。",
@@ -4824,7 +4822,7 @@ describe("the ccmsg tools", () => {
       },
     };
     expect(
-      await callTool(fake, "mcp__ccmsg-v1__permit", {
+      await callTool(fake, CCMSG_TOOLS.permit, {
         blocked: "x",
         commands: [{ command: "ls" }],
         voice: "ls の許可をお願いします。",
@@ -4845,7 +4843,7 @@ describe("the ccmsg tools", () => {
       ["cwd_prefix", "/w/"],
     ] as const) {
       expect(
-        await callTool(fake, "mcp__ccmsg-v1__send", {
+        await callTool(fake, CCMSG_TOOLS.send, {
           session_id: OTHER,
           [field]: value,
           text: "hi",
@@ -4853,7 +4851,7 @@ describe("the ccmsg tools", () => {
       ).toBe(inputRefusalText("send", SEND_DESCRIPTION, `${takes}; ${field} is not its field`));
     }
     // Refused for the field, before the session id it lacks.
-    expect(await callTool(fake, "mcp__ccmsg-v1__send", { cwd: "/w", text: "hi" })).toBe(
+    expect(await callTool(fake, CCMSG_TOOLS.send, { cwd: "/w", text: "hi" })).toBe(
       inputRefusalText("send", SEND_DESCRIPTION, `${takes}; cwd is not its field`),
     );
     expect(fake.asked).toEqual([]);
@@ -4870,7 +4868,7 @@ describe("the ccmsg tools", () => {
       ["agent_id", "a1"],
       ["text", "hi"],
     ] as const) {
-      expect(await callTool(fake, "mcp__ccmsg-v1__peers", { [field]: value })).toBe(
+      expect(await callTool(fake, CCMSG_TOOLS.peers, { [field]: value })).toBe(
         inputRefusalText("peers", PEERS_DESCRIPTION, `${takes}; ${field} is not its field`),
       );
     }
@@ -4881,13 +4879,13 @@ describe("the ccmsg tools", () => {
     const fake = await daemonFake(
       replying({ ok: false, error: { code: "invalid_args", msg: "op: unknown op: peer_list" } }),
     );
-    expect(await callTool(fake, "mcp__ccmsg-v1__peers", {})).toBe(
+    expect(await callTool(fake, CCMSG_TOOLS.peers, {})).toBe(
       "一覧を返せなかった: op: unknown op: peer_list",
     );
   });
 
   test("peers with no daemon, one too old, or no reply says why there is no list", async () => {
-    const peers = (fake: Fake) => callTool(fake, "mcp__ccmsg-v1__peers", {});
+    const peers = (fake: Fake) => callTool(fake, CCMSG_TOOLS.peers, {});
     expect(await peers(await daemonFake(replying({}), { sockets: "none" }))).toBe(
       "一覧を返せなかった: ccmsg の daemon が居ない。daemon を起こす (`ccmsg daemon start`)",
     );
@@ -4912,8 +4910,8 @@ describe("the ccmsg tools", () => {
   // の無い呼び出しは daemon に尋ねずに断る。
   describe("comment_reply", () => {
     const call = (fake: Fake, extra: object = {}) =>
-      callTool(fake, "mcp__ccmsg-v1__comment_reply", {
-        tool: "mcp__ccmsg-v1__comment_reply",
+      callTool(fake, CCMSG_TOOLS.comment_reply, {
+        tool: CCMSG_TOOLS.comment_reply,
         tool_use_id: "toolu_1",
         cid: "c7k2p",
         body: "そう、undefined を返す",
@@ -4969,9 +4967,9 @@ describe("the ccmsg tools", () => {
       expect(await call(fake, { agentId: "a1b2" })).toBe(
         "comment_reply は subagent / teammate からは使えない (コメントは本体のセッションに届く)。何も記録していない",
       );
-      expect(
-        await callTool(fake, "mcp__ccmsg-v1__comment_reply", { cid: "c7k2p", body: "x" }),
-      ).toBe("comment_reply の呼び出しの id が読めず、記録していない");
+      expect(await callTool(fake, CCMSG_TOOLS.comment_reply, { cid: "c7k2p", body: "x" })).toBe(
+        "comment_reply の呼び出しの id が読めず、記録していない",
+      );
       expect(await call(fake, { body: "  " })).toContain(
         "comment_reply の入力が形に合わないので何もしていない",
       );
@@ -4986,15 +4984,15 @@ describe("the ccmsg tools", () => {
   // go to the daemon's agy ops, and which fields go with which call is the
   // handler's to read.
   describe("agy", () => {
-    const AGY = "mcp__ccmsg-v1__agy";
+    const AGY = CCMSG_TOOLS.agy;
 
     test("agy is answered at tool.run only: permission sees its calls (K12)", async () => {
       const fake = await daemonFake(replying({}));
       expect(fake.hooks["tool.call"].some(([matcher]) => matcher.tool === AGY)).toBe(false);
       expect(fake.hooks["tool.run"].map(([matcher]) => matcher.tool)).toEqual([
-        "mcp__ccmsg-v1__session",
+        CCMSG_TOOLS.session,
         AGY,
-        "mcp__ccmsg-v1__watch",
+        CCMSG_TOOLS.watch,
       ]);
     });
 
@@ -6361,7 +6359,7 @@ describe("the note on a process left in another login", () => {
   // 何を保証するか: kawaz の文面をそのまま (tool 名は agent が呼び出す名前で) 追加する。
   test("says what kawaz wrote, with the session tool as the agent calls it", () => {
     expect(LOGIN_NOTE).toBe(
-      "現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。mcp__ccmsg-v1__session で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。",
+      `現在のプロセスはログインを跨いで生存しており、ネットワークやKeychainアクセスなどで様々な不具合が起きやすい状態にあります。${CCMSG_TOOLS.session} で自身の再起動を行うことで正常化出来ます。実施タイミングは任せます。`,
     );
   });
 
@@ -7353,16 +7351,16 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
     await settle();
     await fire(fake, "prompt.submit", submitted("one"), entered);
     await fire(fake, "session.measure", { context: { window: 1 } }, async () => ({}));
-    await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" });
-    await callTool(fake, "mcp__ccmsg-v1__peers", {});
-    await runTool(fake, "mcp__ccmsg-v1__session", { op: "continue", cwd: "/w" });
-    await callTool(fake, "mcp__ccmsg-v1__comment_reply", {
+    await callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER_SID, text: "hi" });
+    await callTool(fake, CCMSG_TOOLS.peers, {});
+    await runTool(fake, CCMSG_TOOLS.session, { op: "continue", cwd: "/w" });
+    await callTool(fake, CCMSG_TOOLS.comment_reply, {
       cid: "c7k2p",
       body: "b",
       tool_use_id: "toolu_1",
     });
-    await runTool(fake, "mcp__ccmsg-v1__agy", { op: "status" });
-    await runTool(fake, "mcp__ccmsg-v1__agy", { op: "abort", agyid: "c1" });
+    await runTool(fake, CCMSG_TOOLS.agy, { op: "status" });
+    await runTool(fake, CCMSG_TOOLS.agy, { op: "abort", agyid: "c1" });
     const hook = fake.hooks["*"][0]?.[0];
     if (hook === undefined) throw new Error("no * hook");
     await hook(
@@ -7417,14 +7415,14 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       return {};
     });
     await settle();
-    expect(await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" })).toBe(
+    expect(await callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER_SID, text: "hi" })).toBe(
       "ccmsg の daemon にまだ繋がっていないので、送っていない。少し待ってから呼び直す (daemon の起動・再起動の直後は数秒かかる。続くなら daemon を起こす: `ccmsg daemon start`)",
     );
     expect(asked).toEqual([]);
     if (held.pipe === undefined || held.request === undefined) throw new Error("no new name");
     takesAll(held.pipe, held.request);
     await settle();
-    await callTool(fake, "mcp__ccmsg-v1__send", { session_id: OTHER_SID, text: "hi" });
+    await callTool(fake, CCMSG_TOOLS.send, { session_id: OTHER_SID, text: "hi" });
     expect(asked.map((r) => r.op)).toEqual(["send_message"]);
   });
 

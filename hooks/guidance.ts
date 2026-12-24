@@ -3,6 +3,7 @@
 // and again after a compaction, which summarizes it away.
 import * as v from "valibot";
 import { errorText, jsonText, type Output, parseWith } from "@ccmsg/protocol/parse";
+import { CCMSG_SKILL, CCMSG_TOOLS } from "@ccmsg/protocol/peer-tools";
 import type { Engine } from "./engine.ts";
 import { namedWithin, PIPE_REPLY_WAIT_MS, type PipeState, pipeOp } from "./module-pipe.ts";
 import type { LifecycleState } from "./session-lifecycle.ts";
@@ -14,7 +15,7 @@ import type { LifecycleState } from "./session-lifecycle.ts";
  * which no errand brings the agent to the skill to learn: said here, it is
  * the agent's to use where it explains better (DR-0039 §5). */
 export const GUIDANCE = [
-  'このセッションでは ccmsg の tool (mcp__ccmsg-v1__send 等) が使える。使い方は各 tool の description にあり、ToolSearch で読み込むと読める。届いた <cross-session-message from="ccmsg:…"> への返し方は skill ccmsg-v1:ccmsg にある。',
+  `このセッションでは ccmsg の tool (${CCMSG_TOOLS.send} 等) が使える。使い方は各 tool の description にあり、ToolSearch で読み込むと読める。届いた <cross-session-message from="ccmsg:…"> への返し方は skill ${CCMSG_SKILL} にある。`,
   "コードブロックは言語を指定すると色が付き、`svg`・`mermaid` のコードブロックと `$…$` の数式は web UI で図・式として描かれる。説明が分かりやすくなるなら、応答でも md ファイルでも積極的に使って良い。",
 ].join("\n");
 

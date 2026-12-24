@@ -28,6 +28,9 @@ version-files := ".claude-plugin/plugin.json .claude-plugin/marketplace.json pac
 # protocol の版 (PROTOCOL_VERSION) の置き場 (check-protocol-bumped)
 protocol-version-file := "packages/protocol/src/protocol-version.ts"
 
+# plugin の名前 (marketplace も同じ名前)。更新コマンドと plugin cache のパスに使う
+plugin-name := `jq -r .name .claude-plugin/plugin.json`
+
 # package 別のカバレッジ下限 (`package:lines%:functions%`)。coverage/lcov.info の合計
 # (LH/LF・FNH/FNF) と比べ、どれかを下回ったら `just coverage` を落とす。
 # 値の根拠は docs/findings/2026-10-14-test-coverage-baseline.md
@@ -244,7 +247,7 @@ check-versions:
 # 段階等) では skip 扱いにする (- prefix)。
 [private]
 _local-plugin-reload:
-    -@if command -v claude-plugin-update.sh >/dev/null; then claude-plugin-update.sh; else claude plugin marketplace update ccmsg-v1 && claude plugin update ccmsg-v1@ccmsg-v1; fi
+    -@if command -v claude-plugin-update.sh >/dev/null; then claude-plugin-update.sh; else claude plugin marketplace update {{ plugin-name }} && claude plugin update {{ plugin-name }}@{{ plugin-name }}; fi
     -@just _local-daemon-upgrade
     @echo ""
     @echo "[hint] /reload-plugins to apply in this session without restart"
@@ -257,7 +260,7 @@ _local-plugin-reload:
 [private]
 [script]
 _local-daemon-upgrade:
-    cache_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/ccmsg-v1/ccmsg-v1"
+    cache_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache/{{ plugin-name }}/{{ plugin-name }}"
     latest=$(ls "$cache_dir" | sort -V | tail -1)
     [ -x "$cache_dir/$latest/bin/ccmsg" ] || exit 0
     "$cache_dir/$latest/bin/ccmsg" peers > /dev/null 2>&1 || true

@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
 import {
+  CCMSG_PLUGIN_KEY,
   compareVersions,
   jsonText,
   parseWith,
@@ -77,9 +78,6 @@ export function claudeVersionOfOutput(stdout: string): string | undefined {
   return read.ok ? read.value : undefined;
 }
 
-/** The plugin record's key of ccmsg's plugin. */
-const PLUGIN_KEY = "ccmsg-v1@ccmsg-v1";
-
 /** Claude Code's record of the plugins installed in a config dir
  * (`plugins/installed_plugins.json`), read for the installs' scope and
  * version: what the PATH launcher reads (`packages/cli/path-launcher.sh`). */
@@ -107,7 +105,7 @@ export async function readInstalledModuleVersion(configDir: string): Promise<str
   }
   const read = parseWith(InstalledPluginsSchema, text);
   if (!read.ok) return undefined;
-  const install = read.value.plugins[PLUGIN_KEY]?.find((entry) => entry.scope === "user");
+  const install = read.value.plugins[CCMSG_PLUGIN_KEY]?.find((entry) => entry.scope === "user");
   return readVersion(install?.version);
 }
 

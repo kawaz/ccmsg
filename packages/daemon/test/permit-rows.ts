@@ -22,14 +22,19 @@ export const at = (secs: number): string =>
   new Date(Date.UTC(2026, 10, 1, 0, 0, secs)).toISOString();
 
 /** The lines of one `permit` call: the call, and, unless `result` is null,
- * its result (PERMIT_REQUESTED_TEXT unless told otherwise). `fields` go on
- * both rows (timestamp, cwd, isSidechain …). */
+ * its result (PERMIT_REQUESTED_TEXT unless told otherwise). `tool` is the name
+ * the call was made under, this plugin's own unless told. `fields` go on both
+ * rows (timestamp, cwd, isSidechain …). */
 export function permitLines(
   id: string,
   input: JsonObject,
-  { result = PERMIT_REQUESTED_TEXT, ...fields }: { result?: string | null } & JsonObject = {},
+  {
+    result = PERMIT_REQUESTED_TEXT,
+    tool = CCMSG_TOOLS.permit,
+    ...fields
+  }: { result?: string | null; tool?: string } & JsonObject = {},
 ): string {
-  const call = `${line(assistantContentRow([toolUseBlock(CCMSG_TOOLS.permit, input, id)], fields))}\n`;
+  const call = `${line(assistantContentRow([toolUseBlock(tool, input, id)], fields))}\n`;
   if (result === null) return call;
   const answer = `${line(userContentRow([toolResultBlock(result, { tool_use_id: id })], fields))}\n`;
   return call + answer;

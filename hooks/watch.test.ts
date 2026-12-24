@@ -56,6 +56,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonObject, WatchRecord } from "@ccmsg/protocol";
 import { jsonText, parseWith } from "@ccmsg/protocol/parse";
+import { CCMSG_PLUGIN } from "@ccmsg/protocol/peer-tools";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
 import { FORK_DESCRIPTION } from "@ccmsg/protocol/sidecar";
 import { watchEndText, watchMoveOffText } from "@ccmsg/protocol/watch";
@@ -367,7 +368,7 @@ describe("who may call it", () => {
         description: FORK_DESCRIPTION,
         type: "fork",
         status: "running",
-        spawnedBy: "ccmsg-v1",
+        spawnedBy: CCMSG_PLUGIN,
       },
     ];
     expect(await watchTool(e.$, e.state, { ...RUN, agentId: "f1" })).toBe(
