@@ -10,7 +10,14 @@ const DIR = "/h/.claude-a";
 const T0 = 1_791_955_713_000;
 
 function hello(extra: Partial<SidecarRunHello> = {}): SidecarRunHello {
-  return { sid: SID, runId: "run1", startedAt: T0 + 300, configDir: DIR, ...extra };
+  return {
+    sid: SID,
+    runId: "run1",
+    startedAt: T0 + 300,
+    configDir: DIR,
+    ccmsgPlugin: "ccmsg-v1",
+    ...extra,
+  };
 }
 
 /** The pipe of harness process `pid`, whose writes go to `written`. */

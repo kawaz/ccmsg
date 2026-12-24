@@ -11,7 +11,12 @@ import { LaunchFieldsSchema, LaunchInputSchema } from "./launch.ts";
 import { SessionCallSchema } from "./session-tool.ts";
 import { RequestOverridePatchSchema, RequestOverrideSchema } from "./request-override.ts";
 import type { Output } from "./parse.ts";
-import { PeerListInputSchema, SendMessageInputSchema } from "./peer-tools.ts";
+import {
+  CcmsgPluginNameSchema,
+  PeerListInputSchema,
+  SendMessageInputSchema,
+  UNANNOUNCED_CCMSG_PLUGIN,
+} from "./peer-tools.ts";
 import {
   PermitGrantedItemSchema,
   PermitInputSchema,
@@ -545,6 +550,10 @@ export const ModuleHelloRequestSchema = v.object({
   sid: SessionIdSchema,
   protocol: HelloRequestSchema.entries.protocol,
   ccmsg_version: v.optional(v.string()),
+  /** The name of the plugin the run's module was loaded from: whose install
+   * `ccmsg_version` is a version of (DR-0079 §7). A module that does not say
+   * it is UNANNOUNCED_CCMSG_PLUGIN's. */
+  ccmsg_plugin: v.optional(CcmsgPluginNameSchema, UNANNOUNCED_CCMSG_PLUGIN),
   /** Where the session is, as `ccmsg sidecar begin` wrote it to the
    * session's state file (DR-0071 Q4); each absent while the file does not
    * say it. */

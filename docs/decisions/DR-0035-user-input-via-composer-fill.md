@@ -102,7 +102,7 @@ sequenceDiagram
 
 #### 名乗り (`module_hello`)・`run_id`・端末検証・複数 run
 
-- **名乗り (`module_hello`)**: 接続開始時および `/clear`・`/resume` による `sid` 変化時に送信する。項目は `sid`、`ccmsg_version`、wire 版、所在 (`ccmsg sidecar begin` の state file 由来の cwd / repo root / branch)、`run_id`、run 開始時刻、`$.env.get` の `CLAUDE_CONFIG_DIR`、検証済み `HYOUI_SESSION_ID` (無ければ省略)、`takes_requests`。daemon は接続元中継プロセスの親プロセスを `sessions/<pid>.json` と照合して受理し (DR-0071 §4)、接続が閉じたら run 離脱、確認済み pid が死んでいれば生存 run から除外する
+- **名乗り (`module_hello`)**: 接続開始時および `/clear`・`/resume` による `sid` 変化時に送信する。項目は `sid`、`ccmsg_version`、plugin 名 (`ccmsg_plugin`、[DR-0079](./DR-0079-auto-restart-stale-sessions.md) §7)、wire 版、所在 (`ccmsg sidecar begin` の state file 由来の cwd / repo root / branch)、`run_id`、run 開始時刻、`$.env.get` の `CLAUDE_CONFIG_DIR`、検証済み `HYOUI_SESSION_ID` (無ければ省略)、`takes_requests`。daemon は接続元中継プロセスの親プロセスを `sessions/<pid>.json` と照合して受理し (DR-0071 §4)、接続が閉じたら run 離脱、確認済み pid が死んでいれば生存 run から除外する
 - **`run_id`**: module 読み込み時に生成する識別子 (時刻 + 乱数、英小文字・数字 16 文字以内)。接続再確立や `/clear`・`/resume` を跨いでも 1 回の読み込み中は不変とする
 - **端末検証 (hyoui 同一性確認)**: `HYOUI_SESSION_ID` は子プロセスへ継承されるため、別セッションの Bash から起動した `claude` が親の端末 id を持ち得る。module は名乗り前 (および未確定時の `prompt.send` 前) に `hyoui status <id> --format json` の `child_pid` と `/bin/sh -c 'echo $PPID'` (module の子 shell の親 = `claude` 本体、2.1.332 実測) の一致を検証し、一致した時のみ自端末として採用する ([findings](../findings/2026-11-25-prompt-send-enter-terminal-check.md)。macOS の `ps` は setuid で `sandbox-exec` 下で動かないため `ps -o pgid=` は使わない)
   - 一致・不一致・値なし・hyoui 子終了済みの結果は run 中キャッシュする (両 pid は生存中不変)。コマンド失敗・タイムアウト (各 500ms、実測最大 74ms の約 7 倍)・出力不正など一時的障害はキャッシュせず次回再検証する (再検証で一致したら返事後に名乗り直す)

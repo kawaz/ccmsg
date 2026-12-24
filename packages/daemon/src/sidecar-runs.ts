@@ -7,6 +7,7 @@
 // The run is live while that connection is: a name is how a run arrives and a
 // close is how it goes. A run whose harness process ended while its pipe's
 // connection is still open is not live either.
+import type { CcmsgPluginName } from "@ccmsg/protocol";
 
 /** A run as its module named it. */
 export interface SidecarRunHello {
@@ -29,6 +30,9 @@ export interface SidecarRunHello {
    * none. The run's own: a CLI's hello for the same session (which may come
    * from a newer plugin) does not move it (DR-0079 §7). */
   ccmsgVersion?: string;
+  /** The name of that plugin (`module_hello`'s `ccmsg_plugin`): the version
+   * is one of its install's (DR-0079 §7). */
+  ccmsgPlugin: CcmsgPluginName;
 }
 
 /** Where the daemon writes a run's requests: on its module's pipe, the

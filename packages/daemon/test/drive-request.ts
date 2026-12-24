@@ -4,6 +4,7 @@
 // TestClient does, and a line that does not read fails the request.
 import * as path from "node:path";
 import {
+  CCMSG_PLUGIN,
   PROTOCOL_VERSION,
   readDaemonFrame,
   resolvePaths,
@@ -186,6 +187,7 @@ export async function namedHandingRun(
     op: "module_hello",
     sid,
     protocol: PROTOCOL_VERSION,
+    ccmsg_plugin: CCMSG_PLUGIN,
     config_dir: options.configDir,
     cwd: "/tmp",
     run_id: options.runId ?? "run1",

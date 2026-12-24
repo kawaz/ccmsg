@@ -8,6 +8,8 @@
 //   - この plugin 自身の名前 (CCMSG_PLUGIN) を import できずに直書きしている
 //     ファイルが、どれも CCMSG_PLUGIN と一致する。名前を変えた時は、ここで落ちた
 //     ファイルが直す箇所の一覧になる
+//   - module の名乗り (module_hello) の plugin 名は受け付ける名前だけを読み、
+//     名前の無い名乗りは `ccmsg-v1` と読む (DR-0079 §7)
 import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,9 +27,11 @@ import {
   type CcmsgTool,
   commentReplyRecordedText,
   isCcmsgTool,
+  ModuleHelloRequestSchema,
   jsonText,
   mayCallCcmsgTool,
   parseWith,
+  PROTOCOL_VERSION,
 } from "../src/index.ts";
 
 /** Every tool, by a record the compiler holds to be all of them. */
@@ -88,6 +92,32 @@ test("another plugin's tool of the same name, and a name only like it, are not c
     expect(isCcmsgTool(name, "say")).toBe(false);
     expect(mayCallCcmsgTool(JSON.stringify({ name }), "say")).toBe(false);
   }
+});
+
+describe("the plugin a module's name says it runs under", () => {
+  const read = (fields: { ccmsg_plugin?: string }) => {
+    const hello = parseWith(ModuleHelloRequestSchema, {
+      op: "module_hello",
+      sid: "s",
+      protocol: PROTOCOL_VERSION,
+      run_id: "abc",
+      started_at: 1,
+      ...fields,
+    });
+    return hello.ok ? hello.value.ccmsg_plugin : undefined;
+  };
+
+  test("is either of the plugin's names, and no other", () => {
+    expect(read({ ccmsg_plugin: "ccmsg-v1" })).toBe("ccmsg-v1");
+    expect(read({ ccmsg_plugin: "ccmsg" })).toBe("ccmsg");
+    expect(read({ ccmsg_plugin: "ccmsg-v2" })).toBeUndefined();
+  });
+
+  // The literal on purpose, not CCMSG_PLUGIN: the modules that say no name are
+  // ccmsg-v1's, also to a daemon of the plugin `ccmsg`.
+  test("is ccmsg-v1 when it says none", () => {
+    expect(read({})).toBe("ccmsg-v1");
+  });
 });
 
 describe("this plugin's own name", () => {

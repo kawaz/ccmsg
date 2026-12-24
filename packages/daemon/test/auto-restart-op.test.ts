@@ -14,10 +14,17 @@
 //   - daemon.log に auto_restart: の行、続いて session_restart: の行が出る
 //   - session_status に最後の自動の再起動 (時刻・理由・版) が載る
 //   - 起動コマンドの設定が無ければ見送る
+//   - module の版は、run が名乗った plugin 名のインストール記録と比べる
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LaunchCommandInputSchema, jsonText, parseWith, type AgentInfo } from "@ccmsg/protocol";
+import {
+  LaunchCommandInputSchema,
+  jsonText,
+  parseWith,
+  type AgentInfo,
+  type CcmsgPluginName,
+} from "@ccmsg/protocol";
 import {
   assistantMessage,
   assistantRow,
@@ -210,6 +217,57 @@ describe("the daemon's own restart (DR-0079)", () => {
     const { at, ...shown } = status.auto_restart ?? { at: "" };
     expect(shown).toEqual({ reason: "claude", claude: { from: "2.1.334", to: "2.1.345" } });
     expect(Date.parse(at)).toBeGreaterThanOrEqual(before);
+  });
+
+  // 何を保証するか: 2 つの plugin 名の両方が入っている面で、run が名乗った plugin の
+  // 記録の版 (ccmsg-v1 は 0.557.0、ccmsg は 0.500.0) とだけ比べる。同じ版なら、もう一方の
+  // 版が新しくても再起動せず、古ければ自分の plugin の版に向けて再起動する。daemon の
+  // plugin 名はどちらか一方なので、この表の片側は必ず daemon と違う名前になる
+  test.each<[CcmsgPluginName, string, string | undefined]>([
+    ["ccmsg-v1", "0.557.0", undefined],
+    ["ccmsg-v1", "0.556.0", "0.556.0->0.557.0"],
+    ["ccmsg", "0.500.0", undefined],
+    ["ccmsg", "0.499.0", "0.499.0->0.500.0"],
+  ])("a module of %s at %s: its own plugin's install decides", async (plugin, version, step) => {
+    const cwd = fs.realpathSync(tmp("ccmsg-auto-restart-cwd-"));
+    const dir = fs.realpathSync(tmp("ccmsg-auto-restart-"));
+    const target = fakeClaude();
+    const ctx = await daemon(launcherConfig(recordingCommand(dir), cwd));
+    // The Claude Code axis is up to date: the module's alone decides.
+    ctx.daemon.claudeUpdateDeps = {
+      ...ctx.daemon.claudeUpdateDeps,
+      run: async () => ({ kind: "exited", code: 0, stdout: "2.1.334 (Claude Code)\n", stderr: "" }),
+    };
+    await idleTarget(ctx, target.pid, cwd);
+    const plugins = path.join(targetDir(ctx.daemon.home), "plugins");
+    fs.mkdirSync(plugins, { recursive: true });
+    fs.writeFileSync(
+      path.join(plugins, "installed_plugins.json"),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          "ccmsg-v1@ccmsg-v1": [{ scope: "user", version: "0.557.0" }],
+          "ccmsg@ccmsg": [{ scope: "user", version: "0.500.0" }],
+        },
+      }),
+    );
+    ctx.daemon.sidecarRuns.announce(
+      {},
+      { sid: TARGET, runId: "run1", startedAt: 1, ccmsgPlugin: plugin, ccmsgVersion: version },
+      { pid: target.pid, write: () => true },
+    );
+
+    await ctx.daemon.autoRestart.round();
+    await Promise.all(ctx.daemon.launches);
+
+    const log = daemonLog(ctx);
+    if (step === undefined) {
+      expect(log).not.toContain("auto_restart:");
+      expect(target.exitCode).toBeNull();
+    } else {
+      expect(log).toContain(`auto_restart: session_id=${TARGET} reason=module module=${step} `);
+      await target.exited;
+    }
   });
 
   // 何を保証するか: 起動コマンドの設定 (session_launcher) が無ければ、その回は見送る

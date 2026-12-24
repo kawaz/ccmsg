@@ -18,7 +18,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { LoginIdentity } from "@ccmsg/protocol";
+import { CCMSG_PLUGIN, type LoginIdentity } from "@ccmsg/protocol";
 import { PROTOCOL_VERSION } from "@ccmsg/protocol/protocol-version";
 import { type GuiAsidRead, ownLogin } from "../src/login-identity.ts";
 import { createLoginWatch } from "../src/server.ts";
@@ -297,6 +297,7 @@ describe("the logins a module is told (DR-0074 §18)", () => {
           op: "module_hello",
           sid: SID,
           protocol: PROTOCOL_VERSION,
+          ccmsg_plugin: CCMSG_PLUGIN,
           config_dir: harness.configDir,
           cwd: "/tmp",
           run_id: `run${String(peerAsid ?? 0)}`,

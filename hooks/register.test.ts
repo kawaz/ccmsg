@@ -7151,6 +7151,7 @@ describe("the pipe the module keeps to the daemon (DR-0071)", () => {
       sid: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
       protocol: PROTOCOL_VERSION,
       ccmsg_version: "9.9.9",
+      ccmsg_plugin: CCMSG_PLUGIN,
       cwd: "/w",
       repo_root: "/",
       branch: "main",

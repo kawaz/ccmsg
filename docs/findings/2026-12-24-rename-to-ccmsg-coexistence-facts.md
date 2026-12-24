@@ -237,6 +237,23 @@ issue に記載の無い事実:
 - `~/Library/LaunchAgents/com.github.kawaz.ccmsg.plist.disabled-20261106`: v2 の `daemon supervise` のジョブ (無効化済み)
 - caddy-app-proxy の `Caddyfile` に v2 の instance ごとの経路が残る
 
+## 9. 面で有効な plugin を外から読む手段
+
+Claude Code 2.1.358 の `claude plugin list --json` は、入っている plugin ごとに `id`・`version`・`scope`・`enabled` を返す。隔離した `CLAUDE_CONFIG_DIR` に `ccmsg-v1@ccmsg-v1` と `ccmsg@ccmsg` (中身は manifest のみ) を user scope で記録し、`enabledPlugins` を書く場所を変えて `enabled` を読んだ結果:
+
+| `enabledPlugins` を書いた場所 | `ccmsg-v1` | `ccmsg` |
+|---|---|---|
+| user の `settings.json` で `ccmsg-v1` だけ有効 | true | false |
+| user の `settings.json` で `ccmsg` だけ有効 | false | true |
+| user は `ccmsg-v1`、cwd の `.claude/settings.json` で `ccmsg` だけ有効 | false | true |
+| user は `ccmsg-v1`、cwd の `.claude/settings.local.json` で `ccmsg` だけ有効 | false | true |
+| user は `ccmsg-v1`、コマンドの `--settings` で `ccmsg` だけ有効 | false | true |
+| どこにも書かない | false | false |
+
+- 有効な plugin は config dir だけでなく cwd と起動時の `--settings` でも変わる。別のプロセスから読む時、相手のセッションの起動コマンドが渡した `--settings` は結果に入らない
+- 設定で無効にしても、`installed_plugins.json` の記録は残る
+- 個人面の実 config dir での 1 回の実行は 0.6 秒だった
+
 ## 確かめられなかった事
 
 - 2 つの plugin を同じ面・同じセッションに実際に入れた時の挙動 (§5 の全部、§6 の配送)

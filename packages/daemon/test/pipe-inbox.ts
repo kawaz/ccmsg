@@ -2,6 +2,7 @@
 // (sidecar-runs.ts), with the pipe stood in for by a function: for the tests
 // of what the daemon asks of a session's runs, which stub the runs.
 import {
+  CCMSG_PLUGIN,
   jsonText,
   ModuleRequestEventSchema,
   parseWith,
@@ -40,6 +41,7 @@ export function runOnPipe(
     runId,
     startedAt: 1,
     pid: 1,
+    ccmsgPlugin: CCMSG_PLUGIN,
     to: {
       via,
       name: `${sid}.${runId} pipe`,

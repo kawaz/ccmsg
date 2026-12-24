@@ -17,16 +17,31 @@ import { ErrorResponseSchema } from "./response-error.ts";
  * under any of these (isCcmsgTool, mayCallCcmsgTool). */
 const CCMSG_PLUGIN_NAMES = ["ccmsg-v1", "ccmsg"] as const;
 
+/** One of those names, as a hooks module says which one it runs under
+ * (`module_hello`'s `ccmsg_plugin`). */
+export const CcmsgPluginNameSchema = v.picklist(CCMSG_PLUGIN_NAMES);
+export type CcmsgPluginName = Output<typeof CcmsgPluginNameSchema>;
+
+/** The plugin of a hooks module that does not say its name: every module that
+ * says none is `ccmsg-v1`'s. It stays that whatever this plugin's own name
+ * is. */
+export const UNANNOUNCED_CCMSG_PLUGIN = "ccmsg-v1" satisfies CcmsgPluginName;
+
 /** This plugin's own name, which its code writes itself by: the names of its
  * tools and skill, and its key in Claude Code's plugin record. The manifests
  * and the files that cannot import this spell the name themselves, and
  * plugin-name.test.ts holds each of them to this one. */
-export const CCMSG_PLUGIN = "ccmsg-v1" satisfies (typeof CCMSG_PLUGIN_NAMES)[number];
+export const CCMSG_PLUGIN = "ccmsg-v1" satisfies CcmsgPluginName;
 
-/** The plugin's key in Claude Code's plugin record
+/** The key of ccmsg's plugin named `plugin` in Claude Code's plugin record
  * (`installed_plugins.json`), `<plugin>@<marketplace>`: its marketplace has
  * the plugin's name. */
-export const CCMSG_PLUGIN_KEY = `${CCMSG_PLUGIN}@${CCMSG_PLUGIN}` as const;
+export function ccmsgPluginKey<Name extends CcmsgPluginName>(plugin: Name): `${Name}@${Name}` {
+  return `${plugin}@${plugin}`;
+}
+
+/** This plugin's own key there. */
+export const CCMSG_PLUGIN_KEY = ccmsgPluginKey(CCMSG_PLUGIN);
 
 /** The plugin's skill (skills/ccmsg), as the model names it. */
 export const CCMSG_SKILL = `${CCMSG_PLUGIN}:ccmsg` as const;

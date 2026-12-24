@@ -6,11 +6,12 @@
 //
 // - The name: once the pipe is open, and again whenever the session changes
 //   its id (/clear, /resume, on the same pipe: DR-0071 Q3), the module writes
-//   `module_hello`: the session id, the build and the wire's version, where
-//   the session is (from the state file `ccmsg sidecar begin` writes, Q4),
-//   the run (an id drawn when the module was loaded, kept across pipes and
-//   session ids), the terminal checked to be this claude's, and that the run
-//   takes the daemon's requests on this pipe. The daemon checks the session
+//   `module_hello`: the session id, the build, the plugin it is of and the
+//   wire's version, where the session is (from the state file
+//   `ccmsg sidecar begin` writes, Q4), the run (an id drawn when the module
+//   was loaded, kept across pipes and session ids), the terminal checked to
+//   be this claude's, and that the run takes the daemon's requests on this
+//   pipe. The daemon checks the session
 //   against the pipe's parent process; a name refused as `unknown_peer` is
 //   tried again a few times, since the process's record of its session may
 //   be written just after the module asked (`sessions/<pid>.json` after
@@ -62,7 +63,7 @@ import {
   RunLoginsSchema,
 } from "@ccmsg/protocol/login-identity";
 import { errorText, jsonText, parseWith } from "@ccmsg/protocol/parse";
-import { RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
+import { CCMSG_PLUGIN, RefusalTextSchema } from "@ccmsg/protocol/peer-tools";
 import {
   PROTOCOL_VERSION,
   type ProtocolVersion,
@@ -866,6 +867,7 @@ async function moduleHelloOf(
     sid,
     protocol: PROTOCOL_VERSION,
     ...(version !== undefined ? { ccmsg_version: version } : {}),
+    ccmsg_plugin: CCMSG_PLUGIN,
     ...(where?.cwd !== undefined ? { cwd: where.cwd } : {}),
     ...(where?.repo_root !== undefined ? { repo_root: where.repo_root } : {}),
     ...(where?.branch !== undefined ? { branch: where.branch } : {}),

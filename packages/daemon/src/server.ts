@@ -1410,7 +1410,14 @@ async function patrolSessions(daemon: Daemon): Promise<PatrolSession[]> {
       ...(row.status !== undefined ? { status: row.status } : {}),
       configDir: row.config_dir,
       ...(row.version !== undefined ? { claudeVersion: row.version } : {}),
-      ...(run?.ccmsgVersion !== undefined ? { moduleVersion: run.ccmsgVersion } : {}),
+      ...(run !== undefined
+        ? {
+            module: {
+              plugin: run.ccmsgPlugin,
+              ...(run.ccmsgVersion !== undefined ? { version: run.ccmsgVersion } : {}),
+            },
+          }
+        : {}),
       ...(facts?.turn !== undefined ? { turn: facts.turn } : {}),
       subagents: facts?.subagents?.length ?? 0,
       processes: processes.get(sid) ?? 1,
@@ -4002,6 +4009,7 @@ async function nameModuleRun(
       ...(req.hyoui_session_id !== undefined ? { hyouiSessionId: req.hyoui_session_id } : {}),
       ...(conn.peerAsid !== undefined ? { asid: conn.peerAsid } : {}),
       ...(req.ccmsg_version !== undefined ? { ccmsgVersion: req.ccmsg_version } : {}),
+      ccmsgPlugin: req.ccmsg_plugin,
     },
     { pid: harness, write: (line: string) => writeOnPipe(daemon, conn, line) },
   );

@@ -13,12 +13,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as v from "valibot";
 import {
-  CCMSG_PLUGIN_KEY,
+  ccmsgPluginKey,
   compareVersions,
   jsonText,
   parseWith,
   TranscriptRowLineSchema,
   type AutoRestartReason,
+  type CcmsgPluginName,
   type SessionAutoRestart,
   type SessionFactsTurn,
 } from "@ccmsg/protocol";
@@ -90,10 +91,14 @@ const InstalledPluginsSchema = jsonText(
   }),
 );
 
-/** The version of ccmsg's plugin the user scope of `configDir` has
- * installed, the version a session started there loads (A3); undefined when
- * the record does not read or names none. */
-export async function readInstalledModuleVersion(configDir: string): Promise<string | undefined> {
+/** The version of ccmsg's plugin named `plugin` the user scope of
+ * `configDir` has installed, the version a session started there with that
+ * plugin loads (A3); undefined when the record does not read or names
+ * none. */
+export async function readInstalledModuleVersion(
+  configDir: string,
+  plugin: CcmsgPluginName,
+): Promise<string | undefined> {
   let text: string;
   try {
     text = await fs.promises.readFile(
@@ -105,7 +110,9 @@ export async function readInstalledModuleVersion(configDir: string): Promise<str
   }
   const read = parseWith(InstalledPluginsSchema, text);
   if (!read.ok) return undefined;
-  const install = read.value.plugins[CCMSG_PLUGIN_KEY]?.find((entry) => entry.scope === "user");
+  const install = read.value.plugins[ccmsgPluginKey(plugin)]?.find(
+    (entry) => entry.scope === "user",
+  );
   return readVersion(install?.version);
 }
 
@@ -128,8 +135,9 @@ export interface PatrolSession {
   configDir: string;
   /** The Claude Code version the process runs. */
   claudeVersion?: string;
-  /** The ccmsg version the run of this process named (A4). */
-  moduleVersion?: string;
+  /** The plugin the run of this process named, and the version of it, when it
+   * named one (A4); absent when the process has no run. */
+  module?: { plugin: CcmsgPluginName; version?: string };
   /** Whether the main thread answers a turn, and since when, as the module's
    * facts say; absent without facts (§8). */
   turn?: SessionFactsTurn;
@@ -145,8 +153,10 @@ export interface PatrolSession {
   otherLogin: boolean;
 }
 
-/** The versions installed now, each undefined when it does not read. */
+/** The versions installed now that one session is judged against, each
+ * undefined when it does not read. */
 export interface InstalledVersions {
+  /** Of the plugin the session's module runs under. */
   module?: string;
   claude?: string;
 }
@@ -157,6 +167,11 @@ interface VersionStep {
   to: string;
 }
 
+/** A module's step, within the plugin it runs under. */
+interface ModuleStep extends VersionStep {
+  plugin: CcmsgPluginName;
+}
+
 /** A session the patrol may restart, and why. */
 export interface StaleSession {
   sid: string;
@@ -165,14 +180,16 @@ export interface StaleSession {
   /** When the main thread last answered a turn (the facts' `since`). */
   idleSince: number;
   reason: AutoRestartReason;
-  module?: VersionStep;
+  module?: ModuleStep;
   claude?: VersionStep;
 }
 
 /** Of each axis, the installed version the session was last restarted
- * toward while that axis was older (A6). */
+ * toward while that axis was older (A6). A module's is held for its plugin
+ * alone: the restart may bring the session back under the other one, whose
+ * versions are its own. */
 interface HeldAt {
-  module?: string;
+  module?: { plugin: CcmsgPluginName; version: string };
   claude?: string;
 }
 
@@ -216,7 +233,9 @@ export function judgeSession(
   if (session.status === undefined || !RESTARTABLE_STATUSES.has(session.status)) return undefined;
   if (session.processes > 1 || session.subagents > 0) return undefined;
   if (session.watches || session.otherLogin) return undefined;
-  const module = olderStep(session.moduleVersion, installed.module, heldAt?.module);
+  const runs = session.module;
+  const held = heldAt?.module?.plugin === runs?.plugin ? heldAt?.module?.version : undefined;
+  const module = olderStep(runs?.version, installed.module, held);
   const claude = olderStep(session.claudeVersion, installed.claude, heldAt?.claude);
   if (module === undefined && claude === undefined) return undefined;
   return {
@@ -225,7 +244,9 @@ export function judgeSession(
     startedAt: session.startedAt,
     idleSince: turn.since,
     reason: module !== undefined && claude !== undefined ? "both" : module ? "module" : "claude",
-    ...(module !== undefined ? { module } : {}),
+    ...(runs !== undefined && module !== undefined
+      ? { module: { plugin: runs.plugin, ...module } }
+      : {}),
     ...(claude !== undefined ? { claude } : {}),
   };
 }
@@ -303,8 +324,9 @@ export interface AutoRestartPatrolDeps {
   canStart(): boolean;
   /** The live sessions' processes as the daemon knows them now. */
   sessions(): Promise<PatrolSession[]>;
-  /** The ccmsg version installed in `configDir` (A3). */
-  installedModule(configDir: string): Promise<string | undefined>;
+  /** The version of ccmsg's plugin named `plugin` installed in `configDir`
+   * (A3). */
+  installedModule(configDir: string, plugin: CcmsgPluginName): Promise<string | undefined>;
   /** The version of the PATH's claude (A5). */
   installedClaude(): Promise<string | undefined>;
   /** Whether `sid`'s transcript holds work of the process started at
@@ -391,11 +413,14 @@ export class AutoRestartPatrol {
     if (!deps.canStart()) return;
     const claude = await deps.installedClaude();
     const modules = new Map<string, Promise<string | undefined>>();
-    const installedOf = async (configDir: string): Promise<InstalledVersions> => {
-      let module = modules.get(configDir);
+    const installedOf = async (session: PatrolSession): Promise<InstalledVersions> => {
+      const plugin = session.module?.plugin;
+      if (plugin === undefined) return { claude };
+      const key = `${plugin} ${session.configDir}`;
+      let module = modules.get(key);
       if (module === undefined) {
-        module = deps.installedModule(configDir);
-        modules.set(configDir, module);
+        module = deps.installedModule(session.configDir, plugin);
+        modules.set(key, module);
       }
       return { module: await module, claude };
     };
@@ -404,7 +429,7 @@ export class AutoRestartPatrol {
     for (const session of await deps.sessions()) {
       const judged = judgeSession(
         session,
-        await installedOf(session.configDir),
+        await installedOf(session),
         this.#records.get(session.sid)?.heldAt,
         now,
       );
@@ -424,7 +449,7 @@ export class AutoRestartPatrol {
    * before the stop and a throw included (A23). */
   async #restart(
     pick: StaleSession,
-    installedOf: (configDir: string) => Promise<InstalledVersions>,
+    installedOf: (session: PatrolSession) => Promise<InstalledVersions>,
   ): Promise<void> {
     const deps = this.#deps;
     if (!deps.canStart()) return;
@@ -439,7 +464,7 @@ export class AutoRestartPatrol {
       passed = { judged: checked.judged, at: checked.at };
       deps.log.info(
         `auto_restart: session_id=${checked.judged.sid} reason=${checked.judged.reason}` +
-          ` module=${stepText(readVersion(checked.session.moduleVersion), checked.installed.module)}` +
+          ` module=${stepText(readVersion(checked.session.module?.version), checked.installed.module)}` +
           ` claude=${stepText(readVersion(checked.session.claudeVersion), checked.installed.claude)}` +
           ` idle_hours=${String(Math.floor((checked.at - checked.judged.idleSince) / HOUR_MS))}`,
       );
@@ -467,7 +492,7 @@ export class AutoRestartPatrol {
   async #recheck(
     pick: StaleSession,
     pid: number,
-    installedOf: (configDir: string) => Promise<InstalledVersions>,
+    installedOf: (session: PatrolSession) => Promise<InstalledVersions>,
   ): Promise<
     | string
     | { judged: StaleSession; session: PatrolSession; installed: InstalledVersions; at: number }
@@ -486,7 +511,7 @@ export class AutoRestartPatrol {
     }
     const known = (await deps.sessions()).find((s) => s.sid === pick.sid && s.pid === pick.pid);
     if (known === undefined) return "the daemon no longer knows its process";
-    const installed = await installedOf(known.configDir);
+    const installed = await installedOf(known);
     const { status: _cached, ...rest } = known;
     const session: PatrolSession = {
       ...rest,
@@ -505,12 +530,16 @@ export class AutoRestartPatrol {
       shown: {
         at: new Date(at).toISOString(),
         reason: judged.reason,
-        ...(judged.module !== undefined ? { module: judged.module } : {}),
+        ...(judged.module !== undefined
+          ? { module: { from: judged.module.from, to: judged.module.to } }
+          : {}),
         ...(judged.claude !== undefined ? { claude: judged.claude } : {}),
         ...(failure !== undefined ? { failure } : {}),
       },
       heldAt: {
-        ...(judged.module !== undefined ? { module: judged.module.to } : {}),
+        ...(judged.module !== undefined
+          ? { module: { plugin: judged.module.plugin, version: judged.module.to } }
+          : {}),
         ...(judged.claude !== undefined ? { claude: judged.claude.to } : {}),
       },
     });

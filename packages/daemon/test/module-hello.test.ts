@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ErrorResponseSchema,
+  CCMSG_PLUGIN,
   jsonText,
   JsonObjectSchema,
   parseWith,
@@ -210,6 +211,26 @@ describe("module_hello on a pipe", () => {
     }
   });
 
+  // 何を保証するか: run の記録は名乗りの plugin 名を持つ。daemon 自身の plugin 名と
+  // 違う名前もそのまま持ち、名前の無い名乗りは ccmsg-v1 とし、受け付けない名前の
+  // 名乗りは断る (DR-0079 §7)
+  test("the run keeps the plugin its name said, ccmsg-v1 when it said none", async () => {
+    const { ctx, configDir } = await started();
+    const pipe = openPipe(ctx);
+    const plugins = () => ctx.daemon.sidecarRuns.liveOf(SID).map((r) => r.ccmsgPlugin);
+    try {
+      expect((await pipe.ask(nameOf(SID, configDir, { ccmsg_plugin: "ccmsg-v2" }))).ok).toBe(false);
+      expect(plugins()).toEqual([]);
+      expect((await pipe.ask(nameOf(SID, configDir))).ok).toBe(true);
+      expect(plugins()).toEqual(["ccmsg-v1"]);
+      expect((await pipe.ask(nameOf(SID, configDir, { ccmsg_plugin: "ccmsg" }))).ok).toBe(true);
+      expect(plugins()).toEqual(["ccmsg"]);
+    } finally {
+      await pipe.close();
+      await stopInProcessDaemon(ctx);
+    }
+  });
+
   // 何を保証するか: run が名乗った hyoui の端末は、人の `peers` の行には
   // hyoui_session_id として載り、エージェントの `peers` tool が読む
   // peer_list の応答とその tool の文には載らない。run が去れば行からも消える。
@@ -372,6 +393,7 @@ describe("module_hello on a pipe", () => {
         op: "module_hello",
         sid: SID,
         protocol: PROTOCOL_VERSION,
+        ccmsg_plugin: CCMSG_PLUGIN,
         config_dir: configDir,
         run_id: RUN,
         started_at: 1,

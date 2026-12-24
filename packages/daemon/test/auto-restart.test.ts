@@ -5,6 +5,7 @@
 //
 // 何を保証するか (各 test の doc comment 参照):
 //   - 版は module・Claude Code のどちらかが入っている版より古い時に古い。読めない軸は古くない
+//   - module の入っている版は、そのセッションの module の plugin 名のインストール記録で読む
 //   - 本体の turn が 6 時間以上 idle のセッションだけが対象。facts の無いもの・turn 中のものは対象外
 //   - 除外: interactive 以外・2 つのプロセス・background の shell・turn を実行中の agent
 //     (subagent・teammate)・watch・別のログイン・今のプロセスが始めた background の task・
@@ -17,7 +18,9 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  CCMSG_PLUGIN,
   CCMSG_PLUGIN_KEY,
+  type CcmsgPluginName,
   parseWith,
   TranscriptRowLineSchema,
   type JsonObject,
@@ -70,7 +73,7 @@ function session(fields: Partial<PatrolSession> = {}): PatrolSession {
     status: "idle",
     configDir: "/config/a",
     claudeVersion: "2.1.334",
-    moduleVersion: "0.516.0",
+    module: { plugin: CCMSG_PLUGIN, version: "0.516.0" },
     turn: { state: "idle", since: NOW - 7 * HOUR },
     subagents: 0,
     processes: 1,
@@ -110,7 +113,7 @@ describe("versions (DR-0079 §7)", () => {
         typeof record === "string" ? record : JSON.stringify(record),
       );
     };
-    expect(await readInstalledModuleVersion(dir)).toBeUndefined();
+    expect(await readInstalledModuleVersion(dir, CCMSG_PLUGIN)).toBeUndefined();
     write({
       version: 2,
       plugins: {
@@ -121,13 +124,33 @@ describe("versions (DR-0079 §7)", () => {
         ],
       },
     });
-    expect(await readInstalledModuleVersion(dir)).toBe("0.518.0");
+    expect(await readInstalledModuleVersion(dir, CCMSG_PLUGIN)).toBe("0.518.0");
     write({ plugins: { [CCMSG_PLUGIN_KEY]: [{ scope: "project", version: "0.600.0" }] } });
-    expect(await readInstalledModuleVersion(dir)).toBeUndefined();
+    expect(await readInstalledModuleVersion(dir, CCMSG_PLUGIN)).toBeUndefined();
     write("{ not json");
-    expect(await readInstalledModuleVersion(dir)).toBeUndefined();
+    expect(await readInstalledModuleVersion(dir, CCMSG_PLUGIN)).toBeUndefined();
     write({ plugins: { [CCMSG_PLUGIN_KEY]: [{ scope: "user", version: "next" }] } });
-    expect(await readInstalledModuleVersion(dir)).toBeUndefined();
+    expect(await readInstalledModuleVersion(dir, CCMSG_PLUGIN)).toBeUndefined();
+  });
+
+  // 何を保証するか: 2 つの plugin 名の両方が入っている config dir では、指定した名前の
+  // 記録の版を読み、記録の無い名前は undefined (もう一方の版で代えない)
+  test("each plugin name is read for its own install", async () => {
+    const dir = tmp("ccmsg-auto-restart-");
+    fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
+    const write = (plugins: JsonObject): void => {
+      fs.writeFileSync(
+        path.join(dir, "plugins", "installed_plugins.json"),
+        JSON.stringify({ version: 2, plugins }),
+      );
+    };
+    const v1 = { "ccmsg-v1@ccmsg-v1": [{ scope: "user", version: "0.557.0" }] };
+    const renamed = { "ccmsg@ccmsg": [{ scope: "user", version: "0.600.0" }] };
+    write({ ...v1, ...renamed });
+    expect(await readInstalledModuleVersion(dir, "ccmsg-v1")).toBe("0.557.0");
+    expect(await readInstalledModuleVersion(dir, "ccmsg")).toBe("0.600.0");
+    write(renamed);
+    expect(await readInstalledModuleVersion(dir, "ccmsg-v1")).toBeUndefined();
   });
 
   // 何を保証するか: module か Claude Code のどちらかが古ければ対象で、理由はその軸。
@@ -142,11 +165,16 @@ describe("versions (DR-0079 §7)", () => {
       judgeSession(session({ claudeVersion: "2.1.345" }), INSTALLED, undefined, NOW),
     ).toMatchObject({ reason: "module" });
     expect(
-      judgeSession(session({ moduleVersion: "0.518.0" }), INSTALLED, undefined, NOW),
+      judgeSession(
+        session({ module: { plugin: CCMSG_PLUGIN, version: "0.518.0" } }),
+        INSTALLED,
+        undefined,
+        NOW,
+      ),
     ).toMatchObject({ reason: "claude" });
     expect(
       judgeSession(
-        session({ moduleVersion: "0.519.0", claudeVersion: "2.1.345" }),
+        session({ module: { plugin: CCMSG_PLUGIN, version: "0.519.0" }, claudeVersion: "2.1.345" }),
         INSTALLED,
         undefined,
         NOW,
@@ -158,16 +186,26 @@ describe("versions (DR-0079 §7)", () => {
   // 読めない、claude --version が読めない) は、その軸を古いとしない
   test("an axis whose either side does not read is not older", () => {
     const claudeCurrent = { claudeVersion: "2.1.345" };
-    const { moduleVersion: _m, ...noModule } = session(claudeCurrent);
+    const { module: _m, ...noModule } = session(claudeCurrent);
     expect(judgeSession(noModule, INSTALLED, undefined, NOW)).toBeUndefined();
     expect(
       judgeSession(session(claudeCurrent), { claude: "2.1.345" }, undefined, NOW),
     ).toBeUndefined();
     expect(
-      judgeSession(session({ moduleVersion: "dev", ...claudeCurrent }), INSTALLED, undefined, NOW),
+      judgeSession(
+        session({ module: { plugin: CCMSG_PLUGIN, version: "dev" }, ...claudeCurrent }),
+        INSTALLED,
+        undefined,
+        NOW,
+      ),
     ).toBeUndefined();
     expect(
-      judgeSession(session({ moduleVersion: "0.518.0" }), { module: "0.518.0" }, undefined, NOW),
+      judgeSession(
+        session({ module: { plugin: CCMSG_PLUGIN, version: "0.518.0" } }),
+        { module: "0.518.0" },
+        undefined,
+        NOW,
+      ),
     ).toBeUndefined();
   });
 });
@@ -420,6 +458,9 @@ function patrolHarness(opts: {
    * given. */
   stoppingPid?: number;
   installed?: { module?: string; claude?: string };
+  /** The version installed of each plugin name in each config dir;
+   * `installed.module` for every one unless given. */
+  installedModule?: (configDir: string, plugin: CcmsgPluginName) => string | undefined;
   canStart?: () => boolean;
   restartResult?: { failure?: string };
   /** The restart's work rejects with this, past the stop. */
@@ -446,7 +487,10 @@ function patrolHarness(opts: {
     },
     canStart: opts.canStart ?? (() => true),
     sessions: async () => (known = opts.sessions()),
-    installedModule: async () => installed.module,
+    installedModule: async (configDir, plugin) =>
+      opts.installedModule === undefined
+        ? installed.module
+        : opts.installedModule(configDir, plugin),
     installedClaude: async () => installed.claude,
     holdsWork: async (sid) => {
       const read = (reads.get(sid) ?? 0) + 1;
@@ -580,7 +624,7 @@ describe("the patrol (DR-0079 §6, §11, A6)", () => {
 
   // 何を保証するか: 読めない版は daemon.log で - と書く
   test("a version that does not read is logged as -", async () => {
-    const { moduleVersion: _m, ...noModule } = session();
+    const { module: _m, ...noModule } = session();
     const h = patrolHarness({ sessions: () => [noModule], installed: { claude: "2.1.345" } });
     await h.patrol.round();
     expect(h.logs[0]).toContain("reason=claude module=-->- claude=2.1.334->2.1.345");
@@ -628,6 +672,75 @@ describe("the patrol (DR-0079 §6, §11, A6)", () => {
     await h.patrol.round();
     await h.patrol.round();
     expect(h.restarts).toEqual([SID_A, SID_B]);
+  });
+});
+
+describe("two plugin names on one daemon (DR-0079 §7)", () => {
+  const claudeVersion = INSTALLED.claude;
+  /** Every session is on its plugin's installed version but the one of
+   * `older`, idle the shortest. */
+  const sessionsWithOlder = (older: CcmsgPluginName): PatrolSession[] => [
+    session({
+      sid: SID_A,
+      pid: 1,
+      claudeVersion,
+      module: { plugin: "ccmsg-v1", version: older === "ccmsg-v1" ? "0.556.0" : "0.557.0" },
+      turn: { state: "idle", since: NOW - (older === "ccmsg-v1" ? 7 : 30) * HOUR },
+    }),
+    session({
+      sid: SID_B,
+      pid: 2,
+      claudeVersion,
+      module: { plugin: "ccmsg", version: older === "ccmsg" ? "0.599.0" : "0.600.0" },
+      turn: { state: "idle", since: NOW - (older === "ccmsg" ? 7 : 30) * HOUR },
+    }),
+  ];
+
+  // 何を保証するか: 同じ config dir の 2 つの plugin 名のセッションを、それぞれの plugin の
+  // インストール記録と比べる。もう一方の plugin の版が新しくても、自分の plugin の版と
+  // 同じセッションは (より長く止まっていても) 再起動しない。どちらの名前も daemon の
+  // plugin 名と違う側になるので、両方の向きで確かめる
+  test.each<[CcmsgPluginName, string, string]>([
+    ["ccmsg-v1", SID_A, "0.556.0->0.557.0"],
+    ["ccmsg", SID_B, "0.599.0->0.600.0"],
+  ])("a session of %s is judged by its own plugin's install", async (older, sid, step) => {
+    const h = patrolHarness({
+      sessions: () => sessionsWithOlder(older),
+      installedModule: (_dir, plugin) => (plugin === "ccmsg-v1" ? "0.557.0" : "0.600.0"),
+    });
+    await h.patrol.round();
+    await h.patrol.round();
+    expect(h.restarts).toEqual([sid]);
+    expect(h.logs[0]).toContain(`reason=module module=${step} `);
+  });
+
+  // 何を保証するか: plugin の記録が無い (外した) セッションは、もう一方の plugin が
+  // 入っていても module の軸では古くない
+  test("a session whose plugin is no longer installed is not older by the other's", async () => {
+    const h = patrolHarness({
+      sessions: () => [
+        session({ claudeVersion, module: { plugin: "ccmsg-v1", version: "0.557.0" } }),
+      ],
+      installedModule: (_dir, plugin) => (plugin === "ccmsg" ? "0.600.0" : undefined),
+    });
+    await h.patrol.round();
+    expect(h.restarts).toEqual([]);
+  });
+
+  // 何を保証するか: 再起動の後にもう一方の plugin で戻ったセッションには、前の plugin の
+  // 版での繰り返しの防止 (A6) を当てない。版の番号が同じでも別の plugin の版のため
+  test("a restart held at one plugin's version does not hold the other's", async () => {
+    let module: PatrolSession["module"] = { plugin: "ccmsg-v1", version: "0.557.0" };
+    const h = patrolHarness({
+      sessions: () => [session({ claudeVersion, module })],
+      installedModule: () => "0.558.0",
+    });
+    await h.patrol.round();
+    await h.patrol.round();
+    expect(h.restarts).toEqual([SID_A]);
+    module = { plugin: "ccmsg", version: "0.557.5" };
+    await h.patrol.round();
+    expect(h.restarts).toEqual([SID_A, SID_A]);
   });
 });
 

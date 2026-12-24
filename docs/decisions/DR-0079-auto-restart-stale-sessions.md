@@ -28,7 +28,8 @@ resume は prompt を与えなければ request を 1 度も送らないため�
 | 情報 | 取れる所 | 注記 |
 |---|---|---|
 | セッションの module の版 | module の名乗り (`module_hello` の `ccmsg_version`、plugin の `package.json` の `version`) | daemon は名乗りの版を `SessionEntry.ccmsgVersion` に入れるが、この値は「その sid の最後の hello」であり、セッションの Bash から実行した `ccmsg` CLI (PATH ランチャー経由で、その config dir に入っている最新の版) の hello で上書きされる。本 DR で run の記録 (`sidecar-runs.ts` の `ccmsgVersion`) に名乗りの版を持たせた (§7) |
-| 入っている最新の module の版 | `<config dir>/plugins/installed_plugins.json` の `plugins["ccmsg-v1@ccmsg-v1"]` の user scope の `version` | PATH ランチャー (`packages/cli/path-launcher.sh`) と同じ読み方。config dir ごとに違いうる。キーは daemon 自身の plugin 名 (`CCMSG_PLUGIN_KEY`、[DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3) |
+| 入っている最新の module の版 | `<config dir>/plugins/installed_plugins.json` の `plugins["<plugin 名>@<plugin 名>"]` の user scope の `version` | PATH ランチャー (`packages/cli/path-launcher.sh`) と同じ読み方。config dir ごとに違いうる。plugin 名はセッションの module が名乗った名前 (`ccmsgPluginKey`、§7) |
+| セッションの module の plugin 名 | module の名乗り (`module_hello` の `ccmsg_plugin`) | `ccmsg-v1` と `ccmsg` のセッションが 1 つの daemon を共有する ([DR-0039](./DR-0039-all-mods-and-typed-tools.md) §3)。版と同じく run の記録に持つ (§7) |
 | セッションの Claude Code の版 | `sessions/<pid>.json` の `version` (agents の poll の行 `AgentInfo.version`) | プロセスごと。resume した新しいプロセスはそのプロセスの版を書く |
 | 入っている最新の Claude Code の版 | `claude --version` (daemon の PATH)。daemon の `claudeVersion` は `claude_update` の後にしか持たず、メモリのみ ([DR-0043](./DR-0043-sidebar-folds-and-globals.md) §5.3・§6) | DR-0043 §5.3 の表示は「最後に起動したセッションの版」と `claude_update` の観測の新しい方 |
 | 最後の `turn.complete` | module の facts の `turn` (`{ state, since }`) | `idle` の `since` は、本体の `turn.complete` の時刻に加えて、`session.start` (起動と module の読み込み直し) と `/clear`・`/resume` でも更新される (`hooks/bus.ts`、`hooks/session-facts.ts` の `sessionBegan`)。daemon は名乗りごとに `session.facts` を依頼するため、daemon の再起動の後も module の値が戻る。module の無いセッションには facts が無い |
@@ -92,12 +93,15 @@ teammate の扱い (kawaz 2026-12-11、A14): teammate は agent と同じ扱い�
   4. daemon が持つ値 (facts、`watch` の登録、ログイン) と 3 の `status` で §7〜§9 を判定する。4 の判定と SIGTERM の間には await が無く、daemon のイベントは処理されない
 - 判定から SIGTERM までに保証できる範囲: daemon が知っている値は、4 の判定の時点のものが SIGTERM まで変わらない。2 の transcript と 3 の記録は、読んだ時点から 4 までの間 (transcript の読み取りの後の数 ms〜) に書かれたものを見ない。Claude Code の中で turn が始まっても、module の facts が daemon に届くまで (通常 ms 単位) は分からない。これらの窓で始まった turn は、再起動で中断されうる
 
-### 7. 版の比較 (A3〜A6)
+### 7. 版の比較 (A3〜A6、A26、A27)
 
-- **module**: セッションの今の run の名乗りの版と、そのセッションの config dir の `installed_plugins.json` の版を比べる。run の記録に名乗りの版を持たせる (`SessionEntry.ccmsgVersion` は CLI の hello で上書きされるため使わない)。daemon 自身の版とは比べない (その config dir の plugin が古いと、再起動しても版が上がらない)
+- **module**: セッションの今の run の名乗りの版と、そのセッションの config dir の `installed_plugins.json` にある、run が名乗った plugin 名の版を比べる。run の記録に名乗りの版と plugin 名を持たせる (`SessionEntry.ccmsgVersion` は CLI の hello で上書きされるため使わない)。daemon 自身の版とは比べない (その config dir の plugin が古いと、再起動しても版が上がらない)
+  - **plugin 名 (A26)**: module は `module_hello` の `ccmsg_plugin` で自分の plugin 名を名乗る。daemon は `CCMSG_PLUGIN_NAMES` の名前だけを受け付け、ほかの名前の名乗りは `invalid_args` で断る。名前の無い名乗りは、daemon 自身の plugin 名によらず `ccmsg-v1` とする (`UNANNOUNCED_CCMSG_PLUGIN`)。名前を名乗らない版の module は `ccmsg-v1` の plugin にしか無い
+  - **別の plugin の版とは比べない (A26)**: もう一方の plugin の版が新しくても、その面で有効な plugin が変わらなければ、再起動したセッションは同じ版で戻る。名乗った plugin の記録が無い時は、module の軸を読めない軸とする
+  - **面で有効な plugin を切り替えた後 (A27)**: 切り替え前の plugin で動いているセッションを、plugin 名の違いだけでは「古い」としない。その plugin の版か Claude Code の版が古くなれば対象になり、再起動したセッションは、その時に有効な plugin で立ち上がる
 - **Claude Code**: `sessions/<pid>.json` の `version` と、見回りごとに読む daemon の PATH の `claude --version` を比べる
 - 版は `@ccmsg/protocol` の `compareVersions` で比べ (DR-0002 §4 と同じ)、どちらかが読めない軸は「古い」としない
-- 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない (起動コマンドが別の claude を使う場合、その config dir の plugin が更新されない場合の繰り返しを止める)。resume しなかった再起動 (起動コマンドの失敗、停止の前の拒否) も同じに扱う (A23)
+- 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない (起動コマンドが別の claude を使う場合、その config dir の plugin が更新されない場合の繰り返しを止める)。resume しなかった再起動 (起動コマンドの失敗、停止の前の拒否) も同じに扱う (A23)。module の軸の記録は plugin 名と版の組で持ち、別の plugin で戻ったセッションには当てない
 - module の版は、agents の行のプロセスの run (同じ pid の run のうち最後に名乗ったもの) の名乗りの版とする。版は `x.y.z` (接尾辞可) の形のみを読み、それ以外は読めない軸とする
 
 ### 8. 止まっている時間 (A7、A8)
@@ -144,7 +148,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 |---|---|---|---|
 | A1 | 見回りは 60 分ごとで、初回は daemon の起動から 60 分後 (§6) | §1「1 時間に 1 回くらい」。起動の直後は facts が揃っていない | 確定 (統括 2026-12-11) |
 | A2 | 1 回の見回りで再起動するのは 1 つで、止まっている時間の最も長いものから (§6)。全部を一度に再起動する案もある | 端末が一度に開くことと、起動コマンドの失敗の影響を 1 つに留める。2026-12-11 の観測では候補が約 10 あり、全部が新しい版になるまで約 10 時間かかる | 確定 (統括 2026-12-11) |
-| A3 | module の「入っている最新」は、セッションの config dir の `installed_plugins.json` の user scope の版 (§7) | daemon 自身の版は、版の新しい client が接触した時に上がる (DR-0002 §4) ため、plugin を更新していない config dir では再起動しても版が上がらない | 確定 (統括 2026-12-11) |
+| A3 | module の「入っている最新」は、セッションの config dir の `installed_plugins.json` の user scope の版で、セッションの module の plugin 名のもの (§7、A26) | daemon 自身の版は、版の新しい client が接触した時に上がる (DR-0002 §4) ため、plugin を更新していない config dir では再起動しても版が上がらない | 確定 (統括 2026-12-11) |
 | A4 | セッションの module の版は今の run の名乗りの版で、run の記録に持たせる (§7) | `SessionEntry.ccmsgVersion` は CLI の hello で上書きされ、古い module のセッションでも最新の版に見える | 確定 (統括 2026-12-11) |
 | A5 | Claude Code の「入っている最新」は、見回りごとに読む daemon の PATH の `claude --version` (§7)。DR-0043 §5.3 の「最後に起動したセッションの版」を使う案もある | 起動コマンドが起こす claude に最も近い。後者はメモリの値が daemon の再起動で消え、別の claude で起動したセッションが混ざる | 確定 (統括 2026-12-11) |
 | A6 | 自動の再起動の後も同じ軸で古いままのセッションは、その軸の入っている最新の版が変わるまで対象にしない。記録は daemon のメモリ (§7) | 無いと、起動コマンドが別の claude を使う場合 (cwd ごとに claude を切り替える起動コマンド等) に、6 時間ごとに再起動を繰り返す (再起動で `since` が起動の時刻になるため)。メモリなので daemon の再起動の後に 1 回余分に起きうる | 確定 (統括 2026-12-11) |
@@ -167,6 +171,8 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | A23 | resume しなかった自動の再起動 (起動コマンドの失敗、停止の前の検証での拒否、手順の例外) も記録し、A6 の繰り返しの防止を同じに効かせる (§7)。`launch_busy` など起動を始めなかったものは記録しない | 記録しないと、止まっている時間の最も長いセッションが同じ理由で失敗し続け、見回りのたびに選ばれて他のセッションが再起動されない | 確定 (統括 2026-12-11) |
 | A24 | 別のログイン (A18) は、run の `asid`・daemon 自身のログイン・現在のログインの 3 つの一致で判定し、現在のログインが分からない時と run の `asid` が読めない時も外す (§9) | daemon が古いログインに残っている間 (クライアントによる入れ替えの前、DR-0074 §10) は、起動したセッションが古いログインに入る | 確定 (統括 2026-12-11) |
 | A25 | 起動コマンドへの依頼者 (`CCMSG_LAUNCH_REQUESTED_BY`) は `daemon` とする (§10) | `user` (人) とセッションの id のどちらでもない依頼者。起動コマンドが cwd の信頼判定を分けられる ([launch-command](../design/launch-command.md)) | 確定 (統括 2026-12-11) |
+| A26 | module の版は、module が名乗った plugin 名のインストール記録と比べる。受け付ける名前は `CCMSG_PLUGIN_NAMES` に限り、名前の無い名乗りは `ccmsg-v1` とする (§7) | 2 つの plugin 名のセッションが 1 つの daemon を共有する。daemon 自身の plugin 名の記録と比べると、もう一方の plugin のセッションを、再起動しても上がらない版に向けて再起動する | 確認待ち |
+| A27 | 面で有効な plugin を切り替えた後、切り替え前の plugin のセッションを plugin 名の違いだけでは対象にしない (§7)。`claude plugin list --json` をセッションの cwd と config dir で実行し、有効な plugin と違うセッションを対象にする案もある | Claude Code の版の軸で、次の版が入った後の見回りから順に再起動され、有効な plugin に移る。`claude plugin list` は user・project・local の設定を反映するが、起動コマンドが `--settings` で渡す `enabledPlugins` は daemon からは分からず ([findings](../findings/2026-12-24-rename-to-ccmsg-coexistence-facts.md) §9)、読み違えると同じ plugin で戻るセッションを再起動する。切り替えをすぐ反映したいセッションは手で再起動する | 確認待ち |
 
 ## 実装の段階
 
@@ -174,7 +180,7 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 | 段 | 内容 | 実装 |
 |---|---|---|
-| 1 | 判定の材料: run の記録に名乗りの版を持たせる。`installed_plugins.json` と `claude --version` の読み取り。§7〜§9 の判定を純粋な関数にする | `packages/daemon/src/sidecar-runs.ts` の `ccmsgVersion`、`packages/daemon/src/auto-restart.ts` の `readInstalledModuleVersion`・`claudeVersionOfOutput`・`judgeSession`・`foldHoldsWork`・`CronSchedules`・`transcriptHoldsWork` |
+| 1 | 判定の材料: run の記録に名乗りの版を持たせる。`installed_plugins.json` と `claude --version` の読み取り。§7〜§9 の判定を純粋な関数にする | `packages/daemon/src/sidecar-runs.ts` の `ccmsgVersion`・`ccmsgPlugin`、`packages/daemon/src/auto-restart.ts` の `readInstalledModuleVersion`・`claudeVersionOfOutput`・`judgeSession`・`foldHoldsWork`・`CronSchedules`・`transcriptHoldsWork` |
 | 2 | 見回りと再起動: 60 分の見回り、候補の選択と直前の読み直し、`startRestart` の呼び出し、daemon.log の行 | `auto-restart.ts` の `AutoRestartPatrol`、`packages/daemon/src/server.ts` の `createAutoRestartPatrol` (daemon の状態からの組み立て)。見回りは agents の poll と同じく `startDaemon` で始め、shutdown で止める |
 | 3 | Web UI: `session_status` の最後の自動の再起動と、Status 画面の表示 | `packages/protocol/src/session-status.ts` の `SessionAutoRestartSchema` (`auto_restart`)、`packages/webui/src/client/components/StatusSessionForms.tsx` の `AutoRestartCard`、`packages/webui/src/client/session-status-view.ts` の `autoRestartText` |
 
@@ -199,10 +205,10 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 
 ### テスト
 
-- `packages/daemon/test/auto-restart.test.ts`: 版の読み取りと比較、6 時間の判定、facts の `since` とプロセスの `startedAt`、記録の `status` (`idle`・`waiting` だけを通す)、除外の条件ごと、transcript の background の task と Cron の組み立て (結果が文だけの形、id の読めない成功)、見回りの間隔 (時計は差し替え)、1 回に 1 つ・止まっている時間の長い順、停止の直前の読み直し (transcript・記録の `status`・プロセスの数と pid・facts)、記録と daemon.log の行、A6、A23 (例外の経路を含む)
-- `packages/daemon/test/auto-restart-op.test.ts`: daemon の中で 1 回の見回りを回し、fakeClaude のプロセスを止めて prompt なしで resume を依頼する (依頼者 `daemon`)。daemon.log の行の順と `session_status` の `auto_restart`。起動コマンドの設定が無ければ見送る。停止の直前に記録を読み直し、同じ sid の 2 つ目のプロセスか `busy` があれば止めない
+- `packages/daemon/test/auto-restart.test.ts`: 版の読み取りと比較、plugin 名ごとのインストール記録での判定 (2 つの名前の両方の向き、記録の無い plugin、別の plugin で戻った時の A6)、6 時間の判定、facts の `since` とプロセスの `startedAt`、記録の `status` (`idle`・`waiting` だけを通す)、除外の条件ごと、transcript の background の task と Cron の組み立て (結果が文だけの形、id の読めない成功)、見回りの間隔 (時計は差し替え)、1 回に 1 つ・止まっている時間の長い順、停止の直前の読み直し (transcript・記録の `status`・プロセスの数と pid・facts)、記録と daemon.log の行、A6、A23 (例外の経路を含む)
+- `packages/daemon/test/auto-restart-op.test.ts`: daemon の中で 1 回の見回りを回し、fakeClaude のプロセスを止めて prompt なしで resume を依頼する (依頼者 `daemon`)。daemon.log の行の順と `session_status` の `auto_restart`。起動コマンドの設定が無ければ見送る。2 つの plugin 名が入っている面で、run が名乗った plugin の記録で判定する。停止の直前に記録を読み直し、同じ sid の 2 つ目のプロセスか `busy` があれば止めない
 - `packages/daemon/test/session-dump.test.ts`: 予定の id を結果の 2 つの形から読み、発火した one-shot を残さない (`cron-schedules.ts` を共有)
-- `packages/daemon/test/module-hello.test.ts`: run の記録の版が CLI の hello で変わらない
+- `packages/daemon/test/module-hello.test.ts`: run の記録の版が CLI の hello で変わらない。run の記録の plugin 名 (名乗った名前、名前の無い名乗り、受け付けない名前)
 - `packages/webui/test/status-restart.dom.test.ts`: Status 画面の表示 (resume した時、しなかった時)
 
 ### 実機の確認の手順

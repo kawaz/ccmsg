@@ -1460,8 +1460,13 @@ var ErrorResponseSchema = object({
   error: ErrorBodySchema
 });
 
+var CCMSG_PLUGIN_NAMES = ["ccmsg-v1", "ccmsg"];
+var CcmsgPluginNameSchema = picklist(CCMSG_PLUGIN_NAMES);
 var CCMSG_PLUGIN = "ccmsg-v1";
-var CCMSG_PLUGIN_KEY = `${CCMSG_PLUGIN}@${CCMSG_PLUGIN}`;
+function ccmsgPluginKey(plugin) {
+  return `${plugin}@${plugin}`;
+}
+var CCMSG_PLUGIN_KEY = ccmsgPluginKey(CCMSG_PLUGIN);
 var CCMSG_SKILL = `${CCMSG_PLUGIN}:ccmsg`;
 var CCMSG_TOOLS = {
   send: `mcp__${CCMSG_PLUGIN}__send`,
@@ -2505,7 +2510,7 @@ var ProtocolVersionSchema = object({
   major: pipe(number(), integer(), minValue(1)),
   minor: pipe(number(), integer(), minValue(0))
 });
-var PROTOCOL_VERSION = { major: 2, minor: 55 };
+var PROTOCOL_VERSION = { major: 2, minor: 56 };
 var AnnouncedProtocolSchema = optional(union([number(), object({ major: number(), minor: optional(number()) })]));
 var ClaimedProtocolSchema = object({
   major: number(),
@@ -4950,6 +4955,7 @@ async function moduleHelloOf($, state, sid) {
     sid,
     protocol: PROTOCOL_VERSION,
     ...version !== undefined ? { ccmsg_version: version } : {},
+    ccmsg_plugin: CCMSG_PLUGIN,
     ...where?.cwd !== undefined ? { cwd: where.cwd } : {},
     ...where?.repo_root !== undefined ? { repo_root: where.repo_root } : {},
     ...where?.branch !== undefined ? { branch: where.branch } : {},
