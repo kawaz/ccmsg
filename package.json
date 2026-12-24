@@ -1,6 +1,6 @@
 {
   "name": "ccmsg-v1",
-  "version": "0.558.0",
+  "version": "0.558.1",
   "private": true,
   "description": "Central-daemon messenger for Claude Code sessions (rewrite of cmux-msg)",
   "license": "MIT",
