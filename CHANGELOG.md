@@ -2,6 +2,12 @@
 
 claude-ccmsg のバージョンごとの変更履歴（降順）。[Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に倣い、各バージョンを数行の箇条書きでまとめる。見出し形式は `## v<版> <a id="v<版>"></a>`（直下の行に日付）とし、web UI のバージョン表示から `#v<版>` アンカーへリンクする。最下部の版より古い履歴は git ログの `Release v<版>` コミットを参照。
 
+## v0.558.0 <a id="v0.558.0"></a>
+
+2026-12-24
+
+- 自動再起動が、セッションの module の版を、その module が名乗った plugin 名 (`ccmsg-v1` か `ccmsg`) のインストール記録と比べるようにした。plugin 名の違う daemon とセッションの組み合わせで、再起動しても版が上がらないセッションを再起動しない。module は `module_hello` の `ccmsg_plugin` で plugin 名を名乗る (protocol 2.56、DR-0079 §7)
+
 ## v0.557.0 <a id="v0.557.0"></a>
 
 2026-12-24

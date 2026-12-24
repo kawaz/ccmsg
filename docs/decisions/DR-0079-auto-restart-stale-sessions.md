@@ -171,8 +171,8 @@ issue に無く、起草者が決めた載せ方の判断。各行の状態の�
 | A23 | resume しなかった自動の再起動 (起動コマンドの失敗、停止の前の検証での拒否、手順の例外) も記録し、A6 の繰り返しの防止を同じに効かせる (§7)。`launch_busy` など起動を始めなかったものは記録しない | 記録しないと、止まっている時間の最も長いセッションが同じ理由で失敗し続け、見回りのたびに選ばれて他のセッションが再起動されない | 確定 (統括 2026-12-11) |
 | A24 | 別のログイン (A18) は、run の `asid`・daemon 自身のログイン・現在のログインの 3 つの一致で判定し、現在のログインが分からない時と run の `asid` が読めない時も外す (§9) | daemon が古いログインに残っている間 (クライアントによる入れ替えの前、DR-0074 §10) は、起動したセッションが古いログインに入る | 確定 (統括 2026-12-11) |
 | A25 | 起動コマンドへの依頼者 (`CCMSG_LAUNCH_REQUESTED_BY`) は `daemon` とする (§10) | `user` (人) とセッションの id のどちらでもない依頼者。起動コマンドが cwd の信頼判定を分けられる ([launch-command](../design/launch-command.md)) | 確定 (統括 2026-12-11) |
-| A26 | module の版は、module が名乗った plugin 名のインストール記録と比べる。受け付ける名前は `CCMSG_PLUGIN_NAMES` に限り、名前の無い名乗りは `ccmsg-v1` とする (§7) | 2 つの plugin 名のセッションが 1 つの daemon を共有する。daemon 自身の plugin 名の記録と比べると、もう一方の plugin のセッションを、再起動しても上がらない版に向けて再起動する | 確認待ち |
-| A27 | 面で有効な plugin を切り替えた後、切り替え前の plugin のセッションを plugin 名の違いだけでは対象にしない (§7)。`claude plugin list --json` をセッションの cwd と config dir で実行し、有効な plugin と違うセッションを対象にする案もある | Claude Code の版の軸で、次の版が入った後の見回りから順に再起動され、有効な plugin に移る。`claude plugin list` は user・project・local の設定を反映するが、起動コマンドが `--settings` で渡す `enabledPlugins` は daemon からは分からず ([findings](../findings/2026-12-24-rename-to-ccmsg-coexistence-facts.md) §9)、読み違えると同じ plugin で戻るセッションを再起動する。切り替えをすぐ反映したいセッションは手で再起動する | 確認待ち |
+| A26 | module の版は、module が名乗った plugin 名のインストール記録と比べる。受け付ける名前は `CCMSG_PLUGIN_NAMES` に限り、名前の無い名乗りは `ccmsg-v1` とする (§7) | 2 つの plugin 名のセッションが 1 つの daemon を共有する。daemon 自身の plugin 名の記録と比べると、もう一方の plugin のセッションを、再起動しても上がらない版に向けて再起動する | 確定 (統括 2026-12-24) |
+| A27 | 面で有効な plugin を切り替えた後、切り替え前の plugin のセッションを plugin 名の違いだけでは対象にしない (§7)。`claude plugin list --json` をセッションの cwd と config dir で実行し、有効な plugin と違うセッションを対象にする案もある | Claude Code の版の軸で、次の版が入った後の見回りから順に再起動され、有効な plugin に移る。`claude plugin list` は user・project・local の設定を反映するが、起動コマンドが `--settings` で渡す `enabledPlugins` は daemon からは分からず ([findings](../findings/2026-12-24-rename-to-ccmsg-coexistence-facts.md) §9)、読み違えると同じ plugin で戻るセッションを再起動する。切り替えをすぐ反映したいセッションは手で再起動する | 確定 (統括 2026-12-24) |
 
 ## 実装の段階
 
