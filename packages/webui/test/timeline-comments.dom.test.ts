@@ -10,7 +10,7 @@
 //   - comment のタブの下段は main のタブと同じ btw・後で・送る の 3 分割ボタン: 選択されるのは 1 つで、
 //     既定は送る (保存して溜めたものと一緒に送信する)。btw は即時に質問し、後では送信せずに保存する。
 //     非選択の区画をクリックすると選択が移るのみで何も実行せず、選択中の区画をクリックするとそれを
-//     実行する。区画のラベルは変わらない。選択は記憶せず (localStorage に書き込まない)、開き直すと送るに戻る
+//     実行する。送るが選択中なら、本文の欄で ⌘+Shift を押している間だけ後でになる。区画のラベルは変わらない。選択は記憶せず (localStorage に書き込まない)、開き直すと送るに戻る
 //   - メッセージ全体へのコメントを書いている間、その吹き出しの「返信」の行に印 (data-comment-writing)
 //     が付き、編集中の未送信コメントの吹き出しにも付く
 //   - Timeline で選ばれている項目がコメントできるものなら、開いたパネルの comment のタブを押せる
@@ -597,6 +597,56 @@ describe("commenting on a bubble", () => {
       ["溜める", false, false],
       ["聞く", true, true],
     ]);
+  });
+
+  // 保証内容 (DR-0062 §15、kawaz 2026-12-24): main のタブと同じく、送るが選択中なら ⌘+Shift を
+  // 押している間だけ後でになり、⌘+Shift+Enter は保存のみ、⌘Enter は保存して送信する。
+  // フォーカスが外れると送るに戻る。
+  test("⌘+Shift held makes 送る 後で: ⌘+Shift+Enter keeps, ⌘Enter sends", async () => {
+    const { root, adds, sends } = await open([...exchange(1)]);
+    const key = async (input: HTMLTextAreaElement, name: string, held: KeyboardEventInit) => {
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, ...held }));
+        await settled();
+      });
+    };
+    const both = { metaKey: true, shiftKey: true };
+    await openReply(root);
+    const float = openForm(root);
+    const input = formInput(float);
+    await write(input, "溜める");
+    await key(input, "Shift", both);
+    expect(chosenOf(float)).toBe("後で");
+    await act(() => input.blur());
+    expect(chosenOf(float)).toBe("送る");
+    await act(() => input.focus());
+    await key(input, "Enter", both);
+    expect(adds.map((add) => add.body)).toEqual(["溜める"]);
+    expect(sends).toEqual([]);
+    expect(inputPanelOf(root)).toBeNull();
+    await openReply(root);
+    await write(formInput(openForm(root)), "送る文");
+    await key(formInput(openForm(root)), "Enter", { metaKey: true });
+    expect(adds.map((add) => add.body)).toEqual(["溜める", "送る文"]);
+    expect(sends).toHaveLength(1);
+  });
+
+  // 本文が空の時の ⌘+Shift+Enter は ⌘Enter と同じ: 新規は閉じる。
+  test("⌘+Shift+Enter with no text closes the panel on a new comment", async () => {
+    const { root, adds } = await open([...exchange(1)]);
+    await openReply(root);
+    await act(() => {
+      formInput(openForm(root)).dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+    expect(inputPanelOf(root)).toBeNull();
+    expect(adds).toEqual([]);
   });
 
   // 実行できない時 (本文が空) は、選ばれている区画は押せず何も保存しない。選ばれていない区画

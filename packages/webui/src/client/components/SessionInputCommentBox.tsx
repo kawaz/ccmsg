@@ -7,11 +7,11 @@
 // the text are its attachments (📎, a paste or a drop, as the main tab's)
 // and the split button of btw, 後で and 送る: 送る keeps the comment and sends
 // it after everything stocked, 後で keeps it unsent (it waits in the 💬
-// filter), btw asks it of a fork now. ⌘+Enter (Ctrl+Enter) runs the chosen
-// side; with no text it closes the panel. A comment on a quote starts with
-// 後で chosen, one on the whole of a message or a comment with 送る. The panel
-// closes once the comment is kept (and, unless 後で, put in the session or
-// asked of a fork). Otherwise the box stays with the text and
+// filter), btw asks it of a fork now. A new comment starts with 送る chosen,
+// whatever it is on. ⌘+Enter (Ctrl+Enter) runs the chosen side, and with 送る
+// chosen ⌘+Shift+Enter runs 後で (useSendMode.ts); with no text either closes
+// the panel. The panel closes once the comment is kept (and, unless 後で, put
+// in the session or asked of a fork). Otherwise the box stays with the text and
 // says why: a refusal (nothing kept), a comment kept and not sent (it waits
 // in the 💬 filter), or no answer (it may be kept). The last two hold the
 // text they were asked with, so the same comment is not made twice.
@@ -51,8 +51,9 @@ import { chooseName, SendSplitButton, type SendMode } from "./SendSplitButton.ts
 import { InputTextareaFrame, type InputBoxProps } from "./SessionInputFrame.tsx";
 import { clearTabDraft } from "./tab-drafts.ts";
 import { CommentWritingOn } from "./timeline/comments.tsx";
-import { anchorsQuote, type CommentWriting } from "./timeline/comment-context.ts";
+import type { CommentWriting } from "./timeline/comment-context.ts";
 import { useAttachmentInput } from "./useAttachmentInput.ts";
+import { useSendMode } from "./useSendMode.ts";
 import { useTabDraftBox } from "./useTabDraftBox.ts";
 
 const NO_RECORDS: ReadonlyMap<string, CommentRecord> = new Map();
@@ -93,11 +94,9 @@ export function SessionInputCommentBox({
   const { text: body, attachments, edit } = box;
   // btw (DR-0062 §14) asks a fork now, not the session; 後で keeps the
   // comment unsent (it waits in the 💬 filter). A new btw is never kept
-  // unsent. A comment on a quote starts with 後で, as a comment being changed
-  // does; a comment on the whole of a message or of a comment starts with 送る.
-  const [mode, setMode] = useState<SendMode>(() =>
-    "comment" in writing || anchorsQuote(writing.anchor) ? "later" : "now",
-  );
+  // unsent. A comment being changed starts with 後で, a new one with 送る.
+  const [chosen, setChosen] = useState<SendMode>(() => (changed === undefined ? "now" : "later"));
+  const { mode, modeOf } = useSendMode(chosen, true, panel.textareaRef);
   // 削除 has been pressed once, and goes back by itself.
   const [deleteChosen, setDeleteChosen] = useState(false);
   useEffect(() => {
@@ -169,12 +168,12 @@ export function SessionInputCommentBox({
     const [result] = reply.results;
     return result === undefined ? null : sendResultText(result);
   }
-  /** Keep what the box holds: a new comment (`comment_add`, asked of a fork
-   * now when btw), or the change of the one being changed (`comment_update`;
+  /** Run `side` on what the box holds. Keep it: a new comment (`comment_add`,
+   * asked of a fork now when btw), or the change of the one being changed (`comment_update`;
    * 後で leaves whether it is a btw as it is, btw asks it now). Then, for 送る,
    * send it after everything stocked. The panel closes once nothing is left
    * to say; otherwise the box says why and stays. */
-  async function submit() {
+  async function submit(side: SendMode) {
     if (busy || held || uploading || empty) return;
     // 送ったら書く側に戻す (送れずに箱が残る時も、直すのは source で)。
     view.reset();
@@ -188,9 +187,9 @@ export function SessionInputCommentBox({
         const reply = await ws.commentAdd(sid, {
           anchor: writing.anchor,
           body,
-          btw: mode === "btw",
+          btw: side === "btw",
           attachments: kept,
-          sendNow: mode === "btw",
+          sendNow: side === "btw",
         });
         if (!reply.ok) {
           if (replyLost(reply.error)) setMadeWith(contentKey);
@@ -208,7 +207,7 @@ export function SessionInputCommentBox({
           seenUpdatedAt,
           body,
           kept,
-          mode === "later" ? undefined : mode === "btw",
+          side === "later" ? undefined : side === "btw",
         );
         if (!reply.ok) {
           if (replyLost(reply.error)) setMadeWith(contentKey);
@@ -216,11 +215,11 @@ export function SessionInputCommentBox({
           return;
         }
         comment = reply.comment;
-        if (mode === "btw") asked = await askBtw(comment);
+        if (side === "btw") asked = await askBtw(comment);
       }
       // A plain 送る sends the comment after everything stocked (DR-0062 §3,
       // §11); a btw is asked alone, now (§14).
-      const notSent = mode === "now" ? await sendWithStocked(comment) : asked;
+      const notSent = side === "now" ? await sendWithStocked(comment) : asked;
       if (notSent === null) {
         onDone();
         return;
@@ -258,13 +257,13 @@ export function SessionInputCommentBox({
       onBusy(false);
     }
   }
-  /** ⌘+Enter (Ctrl+Enter) in the text: with a text the chosen side runs;
-   * with none, it presses 削除 on a comment being changed, and closes the
+  /** ⌘+Enter (Ctrl+Enter, either with Shift) in the text: with a text `side`
+   * runs; with none, it presses 削除 on a comment being changed, and closes the
    * panel on a new one, with nothing to take back. The keys held down are one
    * press of 削除: their repeats (`repeat`) do not count as the second. */
-  function run(repeat: boolean) {
+  function run(side: SendMode, repeat: boolean) {
     if (busy) return;
-    if (!empty) void submit();
+    if (!empty) void submit(side);
     else if (changed === undefined) onDone();
     else if (!repeat) pressDelete();
   }
@@ -274,8 +273,8 @@ export function SessionInputCommentBox({
       offered
       runnable={!held && !uploading && !empty}
       busy={busy}
-      onChoose={setMode}
-      onRun={() => void submit()}
+      onChoose={setChosen}
+      onRun={() => void submit(mode)}
       runNote={uploading ? "アップロード中..." : undefined}
       runTitle={held ? "この本文のコメントは保存済み (または保存されたか分からない)" : undefined}
     />
@@ -307,7 +306,7 @@ export function SessionInputCommentBox({
           onKeyDown={(event) => {
             if (!shouldSendOnKeyDown(event)) return;
             event.preventDefault();
-            run(event.repeat);
+            run(modeOf(event), event.repeat);
           }}
           onPaste={attach.onPaste}
           onDragOver={attach.onDragOver}

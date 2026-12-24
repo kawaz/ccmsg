@@ -37,7 +37,8 @@
 // 中にあれば同じ取り方でその引用を取る (lendQuoteTaker)。選択範囲の監視は document の
 // `selectionchange` だけ (useQuotableSelection.ts)。
 // effort の右は btw・後で・送る の 3 分割のボタン (SendSplitButton、DR-0062 §15)
-// で、選ばれている区画を押すか ⌘Enter でそれを実行する。既定は送る。
+// で、選ばれている区画を押すか ⌘Enter でそれを実行する。既定は送る。送るが
+// 選ばれている時は、⌘+Shift を押している間だけ後でになる (useSendMode.ts)。
 // btw の送信は `user_prompt` でなく、アンカーがタイミングの btw コメント
 // (`comment_add`、添付を持つ) で、セッションの fork が答え、答えは TL の btw の
 // 項目に出る。fork はセッションの effort で走るので、btw の間は effort を選ばせない。
@@ -82,6 +83,7 @@ import {
 } from "./compose-focus.ts";
 import { PasteButton } from "./PasteButton.tsx";
 import { useAttachmentInput } from "./useAttachmentInput.ts";
+import { useSendMode } from "./useSendMode.ts";
 import {
   formatSentAt,
   inputReadinessNotice,
@@ -300,8 +302,7 @@ export function SessionInputComposer({
   // The side chosen on the split button (DR-0062 §15, P13): 送る sends now,
   // btw asks a fork, 後で puts the send in the FAB's queue. Kept nowhere: a
   // reload or the panel's close leaves 送る chosen.
-  const [mode, setMode] = useState<SendMode>("now");
-  const later = mode === "later";
+  const [chosenMode, setMode] = useState<SendMode>("now");
   // A btw's comment_add in flight, and why the last was not taken.
   const [btwSending, setBtwSending] = useState(false);
   const [btwFailure, setBtwFailure] = useState<string | null>(null);
@@ -466,6 +467,9 @@ export function SessionInputComposer({
       ? picked.tab
       : "agent";
   const tab: InputTab = writing !== null ? "comment" : baseTab;
+  // A queued draft being changed has 送る (直す) alone.
+  const { mode, modeOf } = useSendMode(chosenMode, editing === null, textareaRef);
+  const later = mode === "later";
   // A btw is asked of the main thread's context, from the main tab.
   const asBtw = mode === "btw";
   const effortChoice = chosenOption(effortGroups, effortKey).choice;
@@ -787,79 +791,82 @@ export function SessionInputComposer({
     closePanel();
   }, [ws, sid, text, attachments, edit, finishEditing, closePanel]);
 
-  const handleSubmit = useCallback(async () => {
-    // 送ったら書く側に戻す (送れなかった時も、文を直すのは source で)。
-    resetView();
-    if (editingRef.current !== null || later) {
-      await handleQueueSubmit();
-      return;
-    }
-    if (asBtw) {
-      await handleBtwSubmit();
-      return;
-    }
-    // 同期で見る: ⌘+Enter の連打は再 render の前に 2 回目を呼びうる。記録は
-    // sendSessionInput が最初の await より前に書く。
-    if (isSending(sid) || flushingRef.current) return;
-    const body = text.trim();
-    if (body === "") return;
-    if (hasPendingUpload(attachments)) return; // safety net (ボタン disable 済)
-    // 溜めたコメントと FAB の下書きを先に送る (DR-0062 §11、§15)。止まったら
-    // 文は送らずに入力欄に残し、理由は送信が届かなかった時の注記で出す。
-    const state = store.getState();
-    const ahead = stockedItems(
-      state.comments.get(sid)?.values() ?? [],
-      state.promptDrafts.get(sid)?.values() ?? [],
-    );
-    if (ahead.length > 0) {
-      setFlushing(true);
-      clearLastFailure(sid);
-      const stopped = await sendStockedAhead((items) => ws.queueSend(sid, items), ahead);
-      setFlushing(false);
-      if (stopped !== null) {
-        recordUnsentFailure(sid, stopped);
+  const handleSubmit = useCallback(
+    async (side: SendMode) => {
+      // 送ったら書く側に戻す (送れなかった時も、文を直すのは source で)。
+      resetView();
+      if (editingRef.current !== null || side === "later") {
+        await handleQueueSubmit();
         return;
       }
-    }
-    // [FILE<N>] を [FILE<N>:<name>](<path>) に置換してから送る。未完了
-    // (upload 中 / error) の entry は substitute が skip するので、text に
-    // リテラル [FILE<N>] が残る (upload 中は上で送信自体を止めている。error は
-    // × で消してから送る運用)。
-    const finalText = substitutePlaceholders(body, attachments);
-    // 送る文を下書きとして確定させてから記録を作る。accepted の時に「下書きが
-    // 送った文のままか」を比べる相手になる。
-    saveDraft(sid, text, attachments);
-    setOverrideNotice(null);
-    const outcome = await sendSessionInput(sid, { text, attachments }, finalText, async (t) => {
-      // 📌 / 🏛️ は通しを変えてから文を送る: 文の turn の最初の request から
-      // 効くように、module が受け取った返事を待つ。通しは文と独立に残るので、
-      // 文が届かなくても通しの変更はそのまま。
-      const patch = choicePatch(effortChoice);
-      if (patch !== null) {
-        setOverrideNotice(requestOverrideNotice(await ws.requestOverride(sid, patch)));
+      if (side === "btw") {
+        await handleBtwSubmit();
+        return;
       }
-      return ws.userPrompt(sid, t, effortChoice.kind === "once" ? effortChoice.override : {});
-    });
-    // 選択はその送信のもの: 受け付けられたら次の送信に持ち越さない。
-    if (outcome.kind === "accepted") setEffortKey(CURRENT_KEY);
-    // 下書きが消えた (= 送った文のままだった) 時だけ閉じる。返事を待つ間に
-    // 別タブで書き換わっていれば、その文を見せたまま残す。
-    if (outcome.kind === "accepted" && loadDraft(sid) === null) closePanel();
-  }, [
-    ws,
-    store,
-    sid,
-    text,
-    attachments,
-    setFlushing,
-    effortChoice,
-    closePanel,
-    asBtw,
-    handleBtwSubmit,
-    later,
-    handleQueueSubmit,
-    resetView,
-  ]);
+      // 同期で見る: ⌘+Enter の連打は再 render の前に 2 回目を呼びうる。記録は
+      // sendSessionInput が最初の await より前に書く。
+      if (isSending(sid) || flushingRef.current) return;
+      const body = text.trim();
+      if (body === "") return;
+      if (hasPendingUpload(attachments)) return; // safety net (ボタン disable 済)
+      // ⌘+Shift+Enter の後でが断られた理由は、選択が送るのままなので、送る時に消す。
+      setQueueFailure(null);
+      // 溜めたコメントと FAB の下書きを先に送る (DR-0062 §11、§15)。止まったら
+      // 文は送らずに入力欄に残し、理由は送信が届かなかった時の注記で出す。
+      const state = store.getState();
+      const ahead = stockedItems(
+        state.comments.get(sid)?.values() ?? [],
+        state.promptDrafts.get(sid)?.values() ?? [],
+      );
+      if (ahead.length > 0) {
+        setFlushing(true);
+        clearLastFailure(sid);
+        const stopped = await sendStockedAhead((items) => ws.queueSend(sid, items), ahead);
+        setFlushing(false);
+        if (stopped !== null) {
+          recordUnsentFailure(sid, stopped);
+          return;
+        }
+      }
+      // [FILE<N>] を [FILE<N>:<name>](<path>) に置換してから送る。未完了
+      // (upload 中 / error) の entry は substitute が skip するので、text に
+      // リテラル [FILE<N>] が残る (upload 中は上で送信自体を止めている。error は
+      // × で消してから送る運用)。
+      const finalText = substitutePlaceholders(body, attachments);
+      // 送る文を下書きとして確定させてから記録を作る。accepted の時に「下書きが
+      // 送った文のままか」を比べる相手になる。
+      saveDraft(sid, text, attachments);
+      setOverrideNotice(null);
+      const outcome = await sendSessionInput(sid, { text, attachments }, finalText, async (t) => {
+        // 📌 / 🏛️ は通しを変えてから文を送る: 文の turn の最初の request から
+        // 効くように、module が受け取った返事を待つ。通しは文と独立に残るので、
+        // 文が届かなくても通しの変更はそのまま。
+        const patch = choicePatch(effortChoice);
+        if (patch !== null) {
+          setOverrideNotice(requestOverrideNotice(await ws.requestOverride(sid, patch)));
+        }
+        return ws.userPrompt(sid, t, effortChoice.kind === "once" ? effortChoice.override : {});
+      });
+      // 選択はその送信のもの: 受け付けられたら次の送信に持ち越さない。
+      if (outcome.kind === "accepted") setEffortKey(CURRENT_KEY);
+      // 下書きが消えた (= 送った文のままだった) 時だけ閉じる。返事を待つ間に
+      // 別タブで書き換わっていれば、その文を見せたまま残す。
+      if (outcome.kind === "accepted" && loadDraft(sid) === null) closePanel();
+    },
+    [
+      ws,
+      store,
+      sid,
+      text,
+      attachments,
+      setFlushing,
+      effortChoice,
+      closePanel,
+      handleBtwSubmit,
+      handleQueueSubmit,
+      resetView,
+    ],
+  );
 
   // 閉じた欄は次に開いた時 source から (選んだ表示は覚えない)。閉じている間の
   // render で戻すので、開いた最初の描画から書く側になる。
@@ -1129,7 +1136,9 @@ export function SessionInputComposer({
                     // (素の Enter / IME 確定は改行のまま)。
                     if (!shouldSendOnKeyDown(e)) return;
                     e.preventDefault();
-                    void handleSubmit();
+                    // キューに置く途中のリピートが ⌘+Enter に変わっても送らない。
+                    if (busy) return;
+                    void handleSubmit(modeOf(e));
                   }}
                   onPaste={attachInput.onPaste}
                   onDragOver={attachInput.onDragOver}
@@ -1239,7 +1248,7 @@ export function SessionInputComposer({
                     setQueueFailure(null);
                   }}
                   onRun={() => {
-                    void handleSubmit();
+                    void handleSubmit(mode);
                   }}
                   sendText={editing !== null ? "直す" : undefined}
                   runNote={runNote}

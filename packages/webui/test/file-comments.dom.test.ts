@@ -4,7 +4,7 @@
 //   - Files のソース表示・md プレビューは引用できる要素 (`.quotable`) で、その中の文字を選ぶと
 //     閉じた FAB が 💬 (「選んだ箇所にコメントする」) になり、押すと入力パネルが comment のタブで
 //     開いて、頭にパス・行番号・引用が出る。
-//     3 分割ボタンは「後で」が選ばれている (引用へのコメント)。
+//     3 分割ボタンは「送る」が選ばれている。
 //     保存時の comment_add は cwd 相対パス・source・引用・前後コンテキスト・行/列・行テキストの file アンカー
 //   - 💬 は今の選択で決まり、選択が変われば付いて変わり、選択が無くなれば + に戻る
 //   - 行番号のみの選択、表示の外・表示をはみ出す選択では 💬 にならない (対象は本文テキストのみ)
@@ -318,8 +318,8 @@ async function close(): Promise<void> {
   await act(() => button.click());
 }
 
-/** Writes `body` in the comment tab and presses the chosen side (後で, as
- * the comment is on a quote: kept unsent). */
+/** Writes `body` in the comment tab and presses the chosen side (送る:
+ * kept, then sent). */
 async function save(body: string): Promise<void> {
   const input = element(panel(), "the panel").querySelector("textarea");
   if (!(input instanceof HTMLTextAreaElement)) throw new Error("expected the text");
@@ -344,8 +344,8 @@ describe("a comment on a quote in a file's source", () => {
     const head = await openComment();
     expect(head.querySelector(".tl-comment-kind")?.textContent).toBe(`${FILE}:5`);
     expect(head.querySelector(".tl-comment-chosen")?.textContent).toBe("順を決める");
-    // A comment on a quote starts with 後で chosen.
-    expect(panel()?.querySelector('.send-split > [aria-current="true"]')?.textContent).toBe("後で");
+    // A comment on a quote starts with 送る chosen, as any new one.
+    expect(panel()?.querySelector('.send-split > [aria-current="true"]')?.textContent).toBe("送る");
     await save("ここは?");
     expect(adds).toHaveLength(1);
     expect(adds[0]?.anchor).toEqual({
@@ -360,7 +360,7 @@ describe("a comment on a quote in a file's source", () => {
       line_text: "起動の順を決める。",
     });
     expect(adds[0]?.body).toBe("ここは?");
-    // Kept (unsent, 後で): the panel closes.
+    // Kept and sent: the panel closes.
     expect(panel()).toBeNull();
   });
 

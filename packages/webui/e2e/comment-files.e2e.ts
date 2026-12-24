@@ -2,8 +2,7 @@
 // P9, P20, P26): choosing text in the Files tab's source, or in its markdown
 // preview, turns the closed FAB's + into 💬; pressing it opens the session's
 // input on its comment tab with the file, its line and the text chosen in
-// its head; the split button starts on 後で for a comment on a quote, and
-// running it keeps a comment whose anchor is the quote in the file (its
+// its head; 後で (the split button starts on 送る) keeps a comment whose anchor is the quote in the file (its
 // path relative to the cwd, the view, the text and what is around it, the
 // line and column, the line as it read). The view then shows the quote
 // highlighted with a 💬 after it; the 💬 goes to the 💬 filter with the comment
@@ -152,14 +151,15 @@ const commentFab = (page: Page): Locator =>
 const inputPanel = (page: Page): Locator =>
   page.getByRole("dialog", { name: "セッションへの入力" });
 
-/** Keeps what the comment tab, writing on a quote, holds with 後で: it is
- * chosen from the start, and pressing it keeps the comment. */
+/** Keeps what the comment tab holds with 後で (the split button starts on
+ * 送る; pressing 後で chooses it, pressing it chosen keeps the comment). */
 async function keepLater(page: Page, body: string): Promise<void> {
   const panel = inputPanel(page);
   await panel.getByRole("textbox", { name: "コメントの本文" }).fill(body);
-  const later = panel.getByRole("button", { name: "後で 溜める" });
-  expect(await later.getAttribute("aria-current")).toBe("true");
-  await later.click();
+  const send = panel.getByRole("button", { name: "送る", exact: true });
+  expect(await send.getAttribute("aria-current")).toBe("true");
+  await panel.getByRole("button", { name: "後で に切り替える" }).click();
+  await panel.getByRole("button", { name: "後で 溜める" }).click();
   await panel.waitFor({ state: "detached" });
 }
 

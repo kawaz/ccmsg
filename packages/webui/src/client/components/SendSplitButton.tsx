@@ -3,7 +3,7 @@
 // to right btw, 後で and 送る, and one of them is chosen (送る unless the
 // holder starts it otherwise). Pressing a side that is not chosen chooses it
 // and runs nothing; pressing the chosen side runs it, as ⌘Enter in the
-// textarea does. On a touch screen, 後で or btw is two taps on the same place.
+// textarea does (what ⌘+Shift held there makes of 送る: useSendMode.ts). On a touch screen, 後で or btw is two taps on the same place.
 // The choice is kept nowhere: whoever holds it starts it each time the box
 // opens. Where btw and 後で are not offered, 送る stands alone. What holds the
 // chosen side back or warns of it (a send under way, an upload under way, a

@@ -1,7 +1,8 @@
 // The input box's split button (btw, 後で, 送る) and the FAB's queue (DR-0062
 // §15, P13), mounted: 送る is chosen by default and the choice is kept
 // nowhere; a side not chosen takes the choice and runs nothing, the chosen
-// side runs; 後で pressed twice puts the text in the daemon's queue
+// side runs; with 送る chosen, ⌘+Shift held in the text makes it 後で meanwhile;
+// 後で pressed twice puts the text in the daemon's queue
 // (prompt_queue_add) and sends nothing to the session (no user_prompt); the
 // closed FAB shows how many drafts the queue holds; a queued draft opened to
 // change (the preview area's 直す) is changed with prompt_queue_update at the
@@ -85,6 +86,8 @@ function Host() {
 /** The composer of session SID over a store, its queue holding `drafts`. */
 async function mountWith(
   drafts: PromptDraftRecord[] = [],
+  /** What the answer to a prompt_queue_add waits for. */
+  queueAnswer: () => Promise<void> = async () => {},
 ): Promise<{ root: HTMLElement; calls: Call[]; store: Store }> {
   const store = createStore(initialState());
   store.dispatch({
@@ -104,6 +107,7 @@ async function mountWith(
     },
     promptQueueAdd: async (_sid, text, attachments) => {
       calls.push({ op: "prompt_queue_add", text, attachments: [...attachments] });
+      await queueAnswer();
       return { ok: true, draft: { ...draft("d-new", "queued"), text } };
     },
     promptQueueUpdate: async (_sid, id, seen, text, attachments) => {
@@ -307,6 +311,107 @@ describe("the FAB's split button (btw, 後で, 送る)", () => {
       await drained();
     });
     expect(calls).toEqual([{ op: "prompt_queue_add", text: "あとで", attachments: [] }]);
+  });
+
+  /** A key event in the text, carrying the modifiers `held`. */
+  async function key(
+    root: HTMLElement,
+    type: "keydown" | "keyup",
+    name: string,
+    held: KeyboardEventInit = {},
+  ): Promise<void> {
+    await act(async () => {
+      textarea(root).dispatchEvent(
+        new KeyboardEvent(type, { key: name, bubbles: true, cancelable: true, ...held }),
+      );
+      await drained();
+    });
+  }
+  const BOTH = { metaKey: true, shiftKey: true };
+
+  // 送るが選ばれている時に ⌘+Shift を押している間は、後でを選んだ時と同じ見た目・名前になり
+  // (溜まっている件数は消え、effort は選べない)、離すと送るに戻る (kawaz 2026-12-24)。
+  test("⌘+Shift held shows 後で as when it is chosen, and 送る comes back when let go", async () => {
+    const { root, calls } = await mountWith([draft("d1", "queued")]);
+    await openBox(root);
+    await type(root, "文");
+    const state = () => ({
+      sides: [...root.querySelectorAll(".send-split > button")].map((el) => [
+        el.getAttribute("aria-label"),
+        el.getAttribute("aria-current"),
+      ]),
+      count: root.querySelector(".session-input-send-count")?.textContent,
+      effortOff: root
+        .querySelector('button.override-value[aria-label="送信の effort"]')
+        ?.hasAttribute("disabled"),
+    });
+    const sending = state();
+    expect(sending.count).toBe("1");
+    await act(() => side(root, "later").click());
+    const later = state();
+    await act(() => side(root, "now").click());
+    await key(root, "keydown", "Shift", BOTH);
+    expect(state()).toEqual(later);
+    await key(root, "keyup", "Shift", { metaKey: true });
+    expect(state()).toEqual(sending);
+    expect(calls).toEqual([]);
+  });
+
+  // ⌘+Shift+Enter は後で (キューに置くだけ)、⌘Enter は送る (kawaz 2026-12-24)。Ctrl も同じ。
+  // キーを離さないままパネルが閉じて、keyup が入力欄の外に届いても、次は送るから始まる。
+  test("with 送る chosen, ⌘+Shift+Enter queues and ⌘Enter sends (Ctrl the same)", async () => {
+    for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
+      const { root, calls } = await mountWith();
+      await openBox(root);
+      await type(root, "あとで");
+      await key(root, "keydown", "Shift", { ...modifier, shiftKey: true });
+      await key(root, "keydown", "Enter", { ...modifier, shiftKey: true });
+      expect(calls).toEqual([{ op: "prompt_queue_add", text: "あとで", attachments: [] }]);
+      expect(root.querySelector(".session-input-panel")).toBeNull();
+      await act(() => {
+        document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", bubbles: true }));
+      });
+      await openBox(root);
+      expect(chosen(root)).toBe("now");
+      await type(root, "いま");
+      await key(root, "keydown", "Enter", modifier);
+      expect(calls.slice(1)).toEqual([{ op: "user_prompt", text: "いま" }]);
+      await mounted.unmount();
+    }
+  });
+
+  // btw が選ばれている時は ⌘+Shift で変わらず、⌘+Shift+Enter は btw を実行する (後ででも同様)。
+  test("with btw or 後で chosen, ⌘+Shift changes nothing", async () => {
+    const { root, calls } = await mountWith();
+    await openBox(root);
+    await type(root, "文");
+    await act(() => side(root, "btw").click());
+    await key(root, "keydown", "Shift", BOTH);
+    expect(chosen(root)).toBe("btw");
+    await act(() => side(root, "later").click());
+    await key(root, "keydown", "Shift", BOTH);
+    expect(chosen(root)).toBe("later");
+    await key(root, "keyup", "Shift", { metaKey: true });
+    expect(chosen(root)).toBe("later");
+    await key(root, "keydown", "Enter", BOTH);
+    expect(calls).toEqual([{ op: "prompt_queue_add", text: "文", attachments: [] }]);
+  });
+
+  // キューに置く返事を待つ間に Shift を離して Enter がリピートしても、同じ文をセッションに送らない。
+  test("while ⌘+Shift+Enter is putting the text in the queue, a ⌘Enter sends nothing", async () => {
+    const answers: Array<() => void> = [];
+    const { root, calls } = await mountWith([], () => new Promise((go) => answers.push(go)));
+    await openBox(root);
+    await type(root, "あとで");
+    await key(root, "keydown", "Enter", BOTH);
+    await key(root, "keydown", "Enter", { metaKey: true, repeat: true });
+    expect(calls.map((call) => call.op)).toEqual(["prompt_queue_add"]);
+    await act(async () => {
+      for (const answer of answers) answer();
+      await drained();
+    });
+    expect(calls.map((call) => call.op)).toEqual(["prompt_queue_add"]);
+    expect(root.querySelector(".session-input-panel")).toBeNull();
   });
 
   // 実行できない時 (本文が空) は、選ばれている区画は押せず何も送らない。選ばれていない区画への

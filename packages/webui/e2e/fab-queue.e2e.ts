@@ -153,6 +153,30 @@ for (const engine of BROWSERS) {
       E2E_TIMEOUT_MS,
     );
 
+    // 「送る」が選択中のまま、⌘+Shift+Enter は溜めるだけで、⌘Enter は溜めた分と今回の文を送る。
+    test(
+      "with 送る chosen, ⌘+Shift+Enter queues the text and ⌘Enter sends",
+      async () => {
+        given.splice(0);
+        await page.goto(`${webui.url}s/${SID}/timeline/head`);
+        const fab = page.locator(".session-input-fab");
+        const box = page.getByRole("dialog", { name: "セッションへの入力" });
+        const texts = [`⌘⇧ の文 ${engine.name()}`, `⌘ の文 ${engine.name()}`];
+        await fab.click();
+        await box.locator(".session-input-textarea").fill(texts[0] ?? "");
+        await page.keyboard.press("Meta+Shift+Enter");
+        await box.waitFor({ state: "detached" });
+        await page.locator(".session-input-fab-count").filter({ hasText: "1" }).waitFor();
+        expect(given).toEqual([]);
+        await fab.click();
+        await box.locator(".session-input-textarea").fill(texts[1] ?? "");
+        await page.keyboard.press("Meta+Enter");
+        await box.waitFor({ state: "detached" });
+        expect(given).toEqual(texts);
+      },
+      E2E_TIMEOUT_MS,
+    );
+
     // 通常の「送る」は、溜まっている FAB 下書きを古い順に先に送ってから今回の文を送る
     // (いずれも 1 件ずつ別プロンプト)。開いたパネルの送信ボタンにも閉じた FAB と同じ件数が付く。
     test(

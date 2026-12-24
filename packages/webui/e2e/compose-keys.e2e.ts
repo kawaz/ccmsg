@@ -7,6 +7,9 @@
 //   the other), the focus going with it, sending nothing.
 // - Space / Enter on the chosen side run it (後で here: the box closes, the
 //   text kept).
+// - With 送る chosen, ⌘+Shift (Ctrl+Shift) held in the textarea makes it 後で:
+//   letting go of either key, or the focus leaving, gives 送る back, and
+//   ⌘+Shift+Enter puts the text aside. With btw chosen nothing changes.
 // - Esc closes the FAB's box.
 //
 // The session is the test's own: a hello on the daemon's socket, with a
@@ -138,6 +141,45 @@ async function tabAndArrows(page: Page, box: Locator, textarea: Locator): Promis
   expect(await focusedClass(page)).toBe("send-split-side send-split-later");
 }
 
+/** ⌘+Shift (Ctrl+Shift) held in `box`'s textarea, 送る chosen, a text in it.
+ * Leaves the text put aside with ⌘+Shift+Enter, and no key down. */
+async function heldLater(page: Page, box: Locator, textarea: Locator): Promise<void> {
+  await textarea.focus();
+  for (const modifier of ["Meta", "Control"]) {
+    await page.keyboard.down(modifier);
+    expect(await chosenName(box)).toBe("送る");
+    await page.keyboard.down("Shift");
+    expect(await chosenName(box)).toBe("後で 溜める");
+    await page.keyboard.up("Shift");
+    expect(await chosenName(box)).toBe("送る");
+    await page.keyboard.down("Shift");
+    expect(await chosenName(box)).toBe("後で 溜める");
+    await page.keyboard.up(modifier);
+    expect(await chosenName(box)).toBe("送る");
+    await page.keyboard.up("Shift");
+  }
+  // The focus leaves with the keys down.
+  await page.keyboard.down("Meta");
+  await page.keyboard.down("Shift");
+  expect(await chosenName(box)).toBe("後で 溜める");
+  await textarea.evaluate((el) => el.blur());
+  expect(await chosenName(box)).toBe("送る");
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Meta");
+  // btw chosen stays.
+  await textarea.focus();
+  await box.getByRole("button", { name: "btw に切り替える" }).click();
+  await page.keyboard.down("Meta");
+  await page.keyboard.down("Shift");
+  expect(await chosenName(box)).toBe("btw で聞く");
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Meta");
+  await box.getByRole("button", { name: "送る に切り替える" }).click();
+  await textarea.focus();
+  await page.keyboard.press("Meta+Shift+Enter");
+  await box.waitFor({ state: "detached" });
+}
+
 for (const engine of BROWSERS) {
   describe.skipIf(skipsEngine(engine))(`the input boxes' keys, in ${engine.name()}`, () => {
     let browser: Browser;
@@ -174,6 +216,46 @@ for (const engine of BROWSERS) {
         await page.keyboard.press("Escape");
         await box.waitFor({ state: "detached" });
         expect(await fab.isVisible()).toBe(true);
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "the FAB's box: ⌘+Shift held makes 送る 後で, and ⌘+Shift+Enter queues the text",
+      async () => {
+        await page.goto(`${webui.url}s/${SID}/timeline/head`);
+        const fab = page.locator(".session-input-fab");
+        const box = page.getByRole("dialog", { name: "セッションへの入力" });
+        const textarea = box.locator(".session-input-textarea");
+        await fab.click();
+        const text = `FAB の後で ${engine.name()}`;
+        await textarea.fill(text);
+        await heldLater(page, box, textarea);
+        await fab.click();
+        expect(await chosenName(box)).toBe("送る");
+        await textarea.focus();
+        await page.keyboard.press("Escape");
+        await box.waitFor({ state: "detached" });
+        // Put in the queue: listed as unsent in the 💬 filter.
+        await page.goto(`${webui.url}s/${SID}/timeline/head?filter=comment`);
+        await page
+          .getByRole("group", { name: "未送信の FAB の下書き" })
+          .filter({ hasText: text })
+          .waitFor();
+      },
+      E2E_TIMEOUT_MS,
+    );
+
+    test(
+      "the comment tab: ⌘+Shift held makes 送る 後で, and ⌘+Shift+Enter keeps the comment",
+      async () => {
+        await page.goto(`${webui.url}s/${SID}/timeline/head`);
+        await page.locator(".tl-bubble-assistant").getByRole("button", { name: "返信" }).click();
+        const form = page.getByRole("dialog", { name: "セッションへの入力" });
+        const textarea = form.getByRole("textbox", { name: "コメントの本文" });
+        await textarea.waitFor();
+        await textarea.fill(`後でのコメント ${engine.name()}`);
+        await heldLater(page, form, textarea);
       },
       E2E_TIMEOUT_MS,
     );
