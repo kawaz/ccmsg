@@ -4063,16 +4063,24 @@ function liveRunOf(daemon: Daemon, runner: WatchRunner): SidecarRun | undefined 
   return daemon.sidecarRuns.liveOf(runner.sid).find((run) => run.runId === runner.runId);
 }
 
-/** The location `conn`'s module named (realpath'd, DR-0034 §5): the cwd an
- * `owner: "cwd"` registration belongs to, and the one of a run that may take
- * one (DR-0077 §18). Empty when it named none. */
-function moduleCwdOf(conn: Conn): string {
-  return conn.identity?.role === "session" ? conn.identity.cwd : "";
+/** The cwd of session `sid` (realpath'd), as `peers` and its Status have it:
+ * the cwd an `owner: "cwd"` registration of its runs belongs to, and the one
+ * its runs may take one of (DR-0077 §18). Empty while the daemon does not know
+ * it.
+ *
+ * Design rationale: read from the session, not from the name of the run's
+ * pipe. A new session's module names itself before its state file is written,
+ * so with no cwd, and `ccmsg sidecar begin` says the cwd in a hello on a
+ * connection of its own (DR-0071 Q4). A session has one location, the last
+ * one said (DR-0003 §3), so two processes of a session (DR-0077 §9) are both
+ * there. */
+function sessionCwdOf(daemon: Daemon, sid: string): string {
+  return daemon.sessions.get(sid)?.meta.cwd ?? "";
 }
 
 /** One of the tool watch's ops, asked by the module run `runner` on `conn`.
  * The registrations in reach are those its process runs and the `owner:
- * "cwd"` ones of the cwd it named (統括の判断). The tool's calls of a run
+ * "cwd"` ones of its session's cwd (統括の判断). The tool's calls of a run
  * its process no longer runs under (a load of the module replaced) are
  * refused, and so are those of a process while another holds the same
  * session (§9, 統括の判断). */
@@ -4100,7 +4108,7 @@ async function serveWatchOp(
         sendErr(conn, ErrorCode.invalid_args, agentProblem);
         return;
       }
-      const place = moduleCwdOf(conn);
+      const place = sessionCwdOf(daemon, runner.sid);
       if (req.spec.owner === "cwd" && place === "") {
         sendErr(
           conn,
@@ -4137,7 +4145,7 @@ async function serveWatchOp(
       return;
     }
     case "watch_status": {
-      const records = watchesInReach(daemon, conn, runner).filter(
+      const records = watchesInReach(daemon, runner).filter(
         (record) => req.id === undefined || record.id === req.id,
       );
       if (req.id !== undefined && records.length === 0) {
@@ -4148,7 +4156,7 @@ async function serveWatchOp(
       return;
     }
     case "watch_abort": {
-      if (!watchesInReach(daemon, conn, runner).some((record) => record.id === req.id)) {
+      if (!watchesInReach(daemon, runner).some((record) => record.id === req.id)) {
         sendErr(conn, ErrorCode.not_found, watchNotFound(req.id));
         return;
       }
@@ -4164,7 +4172,7 @@ async function serveWatchOp(
         runner,
         req.running,
         req.ended,
-        moduleCwdOf(conn),
+        sessionCwdOf(daemon, runner.sid),
       );
       if (refused.length > 0) {
         daemon.log.warn(
@@ -4182,14 +4190,14 @@ async function serveWatchOp(
   }
 }
 
-/** The registrations the run `runner` on `conn` reaches (統括の判断): those
- * its process runs, then the `owner: "cwd"` ones of the cwd it named (run by
- * another session, or by none). */
-function watchesInReach(daemon: Daemon, conn: Conn, runner: WatchRunner): WatchRecord[] {
+/** The registrations the run `runner` reaches (統括の判断): those its process
+ * runs, then the `owner: "cwd"` ones of its session's cwd (run by another
+ * session, or by none). */
+function watchesInReach(daemon: Daemon, runner: WatchRunner): WatchRecord[] {
   return withCwdWatches(
     daemon,
     daemon.watches.ofOwner(runner.owner).map((entry) => entry.record),
-    moduleCwdOf(conn),
+    sessionCwdOf(daemon, runner.sid),
   );
 }
 
@@ -4205,13 +4213,13 @@ function withCwdWatches(daemon: Daemon, records: WatchRecord[], cwd: string): Wa
 
 /** The registrations session `sid`'s Status lists, and its stop reaches
  * (DR-0077 §21, 統括の判断): those the runs of the session run, then the
- * `owner: "cwd"` ones of the cwd the session last named (DR-0034 §5), as the
- * tool's `status` and `abort` reach them from a run of it. */
+ * `owner: "cwd"` ones of its cwd, as the tool's `status` and `abort` reach
+ * them from a run of it. */
 function watchesOfSession(daemon: Daemon, sid: string): WatchRecord[] {
   return withCwdWatches(
     daemon,
     daemon.watches.ofSession(sid).map((entry) => entry.record),
-    daemon.sessions.get(sid)?.meta.cwd ?? "",
+    sessionCwdOf(daemon, sid),
   );
 }
 
@@ -4426,10 +4434,11 @@ function takesWatches(protocol: ProtocolVersion | undefined): boolean {
 
 /** One round of the `owner: "cwd"` registrations (DR-0077 §8, §18, §20):
  * over the runs that may take one (each process's current run on a live
- * pipe, of a module that takes them, with the location it named), they
- * move, and the texts of their moves are added. A run of an earlier module
- * is left out: nothing moves to it, and it is told nothing. Asked when a
- * module names itself and at each round of the agents poll. */
+ * pipe, of a module that takes them, with its session's cwd), they move, and
+ * the texts of their moves are added. A run of an earlier module is left
+ * out: nothing moves to it, and it is told nothing. Asked when a run may
+ * have become one that takes them (a module names itself, a session's hello
+ * moves its cwd) and at each round of the agents poll. */
 function handOverCwdWatches(daemon: Daemon): void {
   const runs: WatchLiveRun[] = [];
   for (const conn of daemon.connections) {
@@ -4438,7 +4447,7 @@ function handOverCwdWatches(daemon: Daemon): void {
     const protocol = conn.sessionProtocol;
     if (!takesWatches(protocol)) continue;
     if (liveRunOf(daemon, runner) === undefined) continue;
-    const cwd = moduleCwdOf(conn);
+    const cwd = sessionCwdOf(daemon, runner.sid);
     if (cwd !== "") runs.push({ runner, cwd, takes: (record) => takesWatch(protocol, record) });
   }
   const round = daemon.watches.handOffByCwd(runs, (sid) => activityOf(daemon, sid));
@@ -4596,7 +4605,11 @@ async function dispatch(daemon: Daemon, conn: Conn, req: Request): Promise<void>
       // pushes ev:"peers" itself.
       if (newId.role === "session") {
         conn.sessionProtocol = req.protocol;
+        const cwdBefore = sessionCwdOf(daemon, newId.sid);
         registerSession(daemon, newId, client);
+        // Its runs may take the registrations of the cwd it is at now: a new
+        // session's cwd is said here, after its module named itself.
+        if (sessionCwdOf(daemon, newId.sid) !== cwdBefore) handOverCwdWatches(daemon);
         took.timerLateMs = timerLate();
         const slow = slowHelloText(newId.sid, performance.now() - helloStarted, took);
         if (slow !== undefined) daemon.log.warn(slow);

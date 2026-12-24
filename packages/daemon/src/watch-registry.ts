@@ -33,8 +33,8 @@
 // holder; the others are refused the tool's calls (otherHolder), so two
 // processes never refuse each other.
 //
-// A registration of `owner: "cwd"` belongs to the cwd its registering run
-// named (its location, realpath'd, DR-0034 §5), and is kept on disk with the
+// A registration of `owner: "cwd"` belongs to the cwd its registering session
+// was at (its location, realpath'd, DR-0034 §5), and is kept on disk with the
 // run that runs it, as a `"session_id"` one is (§8, §18). The runs of that cwd
 // that may take it are told it by the daemon each round (handOffByCwd): the
 // current run of a living process on a live pipe, that is not the later
@@ -117,7 +117,7 @@ export interface WatchSeen {
 export type WatchActivity = "recent" | "idle" | "unknown";
 
 /** What an `owner: "cwd"` registration keeps for its moves (§8): the cwd it
- * belongs to (the location its registering run named, realpath'd), and the
+ * belongs to (the location of the session that registered it, realpath'd), and the
  * sessions of it found started since it was registered. */
 export interface WatchHandoff {
   readonly cwd: string;
@@ -143,7 +143,7 @@ interface Parked {
 }
 
 /** A run that may take an `owner: "cwd"` registration: the current run of
- * its process on a live pipe, the location it named (realpath'd), and which
+ * its process on a live pipe, its session's location (realpath'd), and which
  * registrations its module takes (the server's takesWatch: one of an
  * earlier protocol does not take every one). */
 export interface WatchLiveRun {
@@ -376,7 +376,7 @@ export class WatchRegistry {
 
   /** Register `spec`, to run in `cwd` by `runner`, its files under `dir`:
    * the record the module starts from. An `owner: "cwd"` one belongs to
-   * `place`, the location `runner` named (§8). `agentId` is the subagent or
+   * `place`, the location of `runner`'s session (§8). `agentId` is the subagent or
    * teammate that registered it (§14), whose conversation its texts go to. */
   register(
     spec: WatchSpec,
@@ -525,8 +525,8 @@ export class WatchRegistry {
    * stopped, which the answer says; an end removes the registration when
    * this process ran it. Once its process reported, what was restored of
    * it is known again. An `owner: "cwd"` record keeps the cwd it belongs to;
-   * one the daemon did not know belongs to `place`, the location `runner`
-   * named. */
+   * one the daemon did not know belongs to `place`, the location of
+   * `runner`'s session. */
   report(
     runner: WatchRunner,
     running: readonly WatchRecord[],
