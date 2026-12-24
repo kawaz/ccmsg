@@ -119,3 +119,40 @@ incubator のセッションが、最初の指示を受けて GitHub のリポ�
 - 履歴を新しいリポへ持って行くか (段 3)
 - daemon と state を共有するか分けるか (段 2)
 - `ccmsg-v1` という名前を、rule・memory・docs の過去の記述からどこまで直すか
+
+## 担当セッションの決定と進捗 (2026-12-24)
+
+観測の裏取りは `docs/findings/2026-12-24-rename-to-ccmsg-coexistence-facts.md`。上の「観測した現状」「共存で起きること」と食い違う点は findings が正。
+
+### 決定
+
+- daemon と state は新旧の plugin で共有する。分けると新旧のセッションの間で `send` と `peers` が通らない
+- 新しいリポへは履歴ごと持って行き、版は続きの番号にする。新しい側が常に上の版になり、daemon の取り合いが起きない。今のリポは新しいリポを出した時点でリリースを止める
+- 1 つのセッションで両方の plugin を有効にしない (`watch` の登録が移し合いになり、案内が二重に入る)。面ごとに `ccmsg-v1` を無効・`ccmsg` を有効に同時に切り替える
+- 最初に試す面は bare
+- 面は personal・emrd・bare の 3 つ
+
+### 済んだこと
+
+- [x] v0.557.0: daemon と Web UI が plugin 名 `ccmsg-v1` と `ccmsg` の両方のツール呼び出しを同じに扱う。自分の名前は `packages/protocol/src/peer-tools.ts` の `CCMSG_PLUGIN` から導く (DR-0039 §3)
+- [x] v0.558.0: 自動再起動が、module の名乗った plugin 名のインストール記録と版を比べる (DR-0079 A26・A27)
+
+### 新しいリポで名前を変える時に手で直す箇所
+
+- `packages/protocol/src/peer-tools.ts` の `CCMSG_PLUGIN`
+- `.claude-plugin/plugin.json`、`.claude-plugin/marketplace.json` (2 か所)、`package.json` の `name` と `repository`
+- `packages/cli/path-launcher.sh` の `plugin=` の行 (PATH に置いた物は `just install-launcher` で置き直す。`~/.local/bin/ccmsg` が symlink だと止まるので先に退避する)
+- `skills/ccmsg/SKILL.md`、`README.md`、`README-ja.md`
+- `just build-hooks`
+- リポ名に依存する箇所: `packages/webui/src/client/changelog-url.ts`、launchd のラベル (`packages/cli/src/service.ts`)、添付の置き場 `claude-ccmsg-<uid>` (`packages/daemon/src/attachment.ts` と、それを読む Web UI の正規表現。変えるなら過去の会話の添付リンクも認識し続ける)
+
+### kawaz の確認待ち
+
+- public のリポ `kawaz/ccmsg` の作成と履歴の push
+- personal と emrd の `settings.json` / `known_marketplaces.json` から v2 の `ccmsg` marketplace の項を外す
+
+### 上の段階の案に足すもの
+
+- claude-rules-personal の `for-all/plugins.json` と `repos_mapping.local.json` (直さないと `just plugins-setup` が `ccmsg-v1` を入れ直す)
+- personal と emrd の `permissions.allow` の `mcp__ccmsg-v1__*` 4 件
+- v2 の marketplace は `~/.local/state/ccmsg/.claude-*-<hash>/plugins/claude` を指すので、marketplace の項を外してから v2 のディレクトリを消す
